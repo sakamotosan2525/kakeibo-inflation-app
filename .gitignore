@@ -1,0 +1,15 @@
+# 仮想環境
+.venv/
+
+# Python
+__pycache__/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# yfinanceで取得したデータ（再取得できるのでgitに入れない）
+data/cache/
+
+# 機密情報（APIキーなど）
+.env
+.streamlit/secrets.toml
