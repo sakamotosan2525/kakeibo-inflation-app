@@ -12,12 +12,16 @@
 
 | # | 分析 | 担当 | ノートブック |
 |---|---|---|---|
-| 1 | お金の使い方の分析（月ごとの収支、費目別の割合） | 堀江 | 第4回に作成 |
-| 2 | 将来の生活費の予測（e-StatのCPIから上昇率→5年後・10年後の生活費） | 堀江・佐伯 | 第4回に作成 |
-| 3 | 貯金・投資のシミュレーション（毎月積立の複利計算、yfinance） | 相川 | `notebooks/02_savings_investment_simulation.ipynb` |
-| - | 架空の家計簿CSV（サンプルデータ） | 相川 | `notebooks/01_make_sample_kakeibo.ipynb` |
+| 1 | お金の使い方の分析（月ごとの収支、費目別の割合） | メンバーB | `notebooks/03_spending_analysis.ipynb` |
+| 2 | 物価上昇率の計算（e-Statの費目別CPI → `data/cpi_rates.csv`） | メンバーB | `notebooks/04_cpi_rates.ipynb` |
+| 2 | 将来の生活費の予測（今・5年後・10年後の生活費の棒グラフ、収支の折れ線グラフ、費目の円グラフ） | メンバーC | `notebooks/05_living_cost_forecast.ipynb` |
+| 3 | 貯金・投資のシミュレーション（毎月積立の複利計算、yfinance） | メンバーA | `notebooks/02_savings_investment_simulation.ipynb` |
+| - | 架空の家計簿CSV（サンプルデータ） | メンバーA | `notebooks/01_make_sample_kakeibo.ipynb` |
+| - | ノートブックのひな形（コピーして使う） | メンバーA | `notebooks/00_template.ipynb` |
 
-ノートブックはメンバーごとに分けます（同じ `.ipynb` を複数人で編集すると git で衝突しやすいため）。
+- **1つのノートブックは1人だけが編集します**（同じ `.ipynb` を複数人で編集すると git で衝突しやすいため）。
+- 新しいノートブックは `00_template.ipynb` をコピーして、上の表の名前に変えて作ります。
+- `outputs/` のPNGの名前はノートブックの番号から始めます（例：`03_monthly_balance.png`）。`02` の既存のPNGはそのままです。
 
 ## フォルダ構成
 
@@ -26,13 +30,20 @@
 ├── CLAUDE.md              # プロジェクトの前提とルール
 ├── README.md
 ├── requirements.txt
+├── .github/
+│   └── pull_request_template.md     # Pull Request のひな形
 ├── data/
 │   ├── sample_kakeibo_student.csv   # 架空の家計簿（大学生）※チームのメイン
 │   ├── sample_kakeibo_worker.csv    # 架空の家計簿（20代社会人）
+│   ├── cpi_rates.csv                # 費目別の物価上昇率（04で作る）
 │   └── cache/                       # yfinanceで取得したデータ（gitに入れない）
 ├── notebooks/
+│   ├── 00_template.ipynb            # ひな形（コピーして使う）
 │   ├── 01_make_sample_kakeibo.ipynb
-│   └── 02_savings_investment_simulation.ipynb
+│   ├── 02_savings_investment_simulation.ipynb
+│   ├── 03_spending_analysis.ipynb   # メンバーB
+│   ├── 04_cpi_rates.ipynb           # メンバーB
+│   └── 05_living_cost_forecast.ipynb  # メンバーC
 ├── outputs/               # グラフのPNG
 └── docs/                  # 作業メモ
 ```
@@ -43,7 +54,7 @@ Python 3.12 以降を使います。
 
 ```powershell
 # 1. リポジトリを取得してフォルダに入る
-git clone https://github.com/<アカウント名>/kakeibo-inflation-app.git
+git clone https://github.com/sakamotosan2525/kakeibo-inflation-app.git
 cd kakeibo-inflation-app
 
 # 2. 仮想環境を作って有効にする
@@ -77,6 +88,65 @@ cd notebooks
 
 - `02` を初めて実行すると、yfinance で株価・為替を取得して `data/cache/` に保存します（2回目以降はそれを読み込む）。最新のデータに取り直したいときは `data/cache/` のCSVを削除してから実行します。
 - `02` の冒頭の「パラメータ」のセル（積立額・銘柄・期間・物価上昇率など）を変えて上から実行し直すと、表・グラフ・`outputs/` のPNGがすべて更新されます。
+
+## チームでの作業の流れ（git）
+
+`main` から各自のブランチを作って作業し、Pull Request（PR）を出す → メンバーAが確認して `main` に merge します。
+
+### 最初の1回だけ
+1. GitHub から届いた招待メール（または https://github.com/sakamotosan2525/kakeibo-inflation-app/invitations ）で **招待を承認**する
+2. 上の「[セットアップ（Windows）](#セットアップwindows)」のとおり、**clone して `.venv` を作る**
+
+### 毎回の作業（コマンドの場合）
+ブランチ名は **`メンバーの記号/内容`**（記号は小文字の a・b・c）にします（例：`b/spending`、`c/living-cost`）。
+
+```powershell
+git switch main                  # 1. main に移る
+git pull                         # 2. main を最新にする
+git switch -c b/spending         # 3. 自分のブランチを作って移る
+# 4. 作業する（自分のノートブックだけを編集）
+git status                       # 5. 変更したファイルを確認
+git add notebooks/03_spending_analysis.ipynb outputs/03_monthly_balance.png   # 6. 自分のファイルだけ追加
+git commit -m "03：月ごとの収支を集計"                                         # 7. コミット（日本語でOK）
+git push -u origin b/spending                                                 # 8. GitHub に送る
+```
+
+9. GitHub のリポジトリのページで「Compare & pull request」→ base が `main` になっていることを確認して **Pull Request を作る**
+10. メンバーAが確認して `main` に merge する（直してほしい点があればPRにコメントします。同じブランチで直して commit → `git push` すればPRに反映されます）
+
+merge された後に次の作業をするときは、また 1. から（新しいブランチを作る）。
+
+### main の更新を自分のブランチに取り込む
+他の人の作業が `main` に merge されて、それを使いたいとき（例：`data/cpi_rates.csv` ができた）：
+
+```powershell
+git switch main
+git pull
+git switch b/spending            # 自分のブランチに戻る
+git merge main                   # main の更新を取り込む
+```
+
+### VS Code の「ソース管理」画面でやる場合
+コマンドに慣れていない人は、VS Code の画面でも同じことができます（左の分岐のアイコン、または `Ctrl+Shift+G`）。
+
+| やること | VS Code での操作 |
+|---|---|
+| main を最新にする | 左下のブランチ名をクリック → `main` を選ぶ → ソース管理の「…」→「プル」 |
+| ブランチを作る | 左下のブランチ名をクリック →「新しいブランチの作成」→ `b/spending` などと入力 |
+| 自分のファイルだけ追加 | 「変更」の一覧で、**自分のファイルの右の「＋」だけ**を押す（一覧の見出しの「＋」は全部追加になるので押さない） |
+| コミット | 上の欄にメッセージを書いて「コミット」 |
+| push | 「ブランチの発行」（2回目からは「変更の同期」） |
+| 変更を戻す | 戻したいファイルの右の「↶（変更を破棄）」 |
+| main を取り込む | main を最新にしてから自分のブランチに戻る →「…」→「ブランチ」→「ブランチをマージ…」→ `main` |
+
+Pull Request は GitHub のページで作ります（上の 9.）。
+
+### 衝突を防ぐルール
+- **他人のノートブックは編集しない**（1つのノートブックは1人だけが編集する）
+- **`git add .` は使わない**（関係ないファイルまで入るため。ファイル名を指定して add する）
+- 他人のノートブックを試しに実行して差分が出たら、`git restore <ファイル>` で元に戻す（例：`git restore notebooks/02_savings_investment_simulation.ipynb`）
+- **`main` に直接 push しない**（必ずブランチ → Pull Request）
+- コミットの前に、ノートブックの「再起動」→「すべてを実行」で**上から順にエラーなく動くか**確かめる
 
 ## 家計簿CSVの仕様（第4回の分析で使う）
 
@@ -113,12 +183,43 @@ cd notebooks
 
 人物像を増やすときは、`01` のノートブックの `PROFILES` に辞書を1つ追加して `save_kakeibo("新しいキー")` を実行します。
 
+## データの受け渡し（CSV）
+
+ノートブックどうしでデータを渡すときは、**`data/` に CSV を保存して、使う側がそれを読み込みます**（他人のノートブックの変数や関数を直接使わない）。
+受け渡しのCSVが増えたら、ここに仕様を追記します。
+
+### `data/cpi_rates.csv`（費目別の物価上昇率）※案（チームで確認して確定）
+
+- 作る：`04_cpi_rates.ipynb`（メンバーB） → 読む：`05_living_cost_forecast.ipynb`（メンバーC）、`02_savings_investment_simulation.ipynb`（メンバーA）
+- 文字コード：UTF-8（BOM付き）。保存は `df.to_csv(path, index=False, encoding="utf-8-sig")`、読み込みは `pd.read_csv(path, encoding="utf-8-sig")`
+- 行：10大費目（食料、住居、光熱・水道、家具・家事用品、被服及び履物、保健医療、交通・通信、教育、教養娯楽、諸雑費）と「総合」の11行
+
+| 列 | 型 | 内容 |
+|---|---|---|
+| 費目 | 文字列 | 10大費目のどれか、または「総合」 |
+| 低め | 小数 | 物価上昇率（年率）の低めのシナリオ。`0.02` ＝ 年2% |
+| ふつう | 小数 | 同じく、ふつうのシナリオ |
+| 高め | 小数 | 同じく、高めのシナリオ |
+
+```
+費目,低め,ふつう,高め
+食料,0.0xx,0.0xx,0.0xx
+...
+総合,0.0xx,0.0xx,0.0xx
+```
+
+- 期間・出典（e-Statの表の名前）・3パターンの決め方は、メンバーBが `04` で決めてここに追記する
+  - 期間：（未定）
+  - 出典：（未定）
+  - 低め・ふつう・高めの決め方：（未定）
+- `02` は後で「総合」の行を `INFLATION_SCENARIOS` に使う予定
+
 ## データの出典
 - 株価・配当・為替：Yahoo! Finance（`yfinance` で取得）。`ACWI`（iShares MSCI ACWI ETF）、`JPY=X`（米ドル/円）
   - オルカン（eMAXIS Slim 全世界株式）は2018年設定で20年分のデータがないため、同じ MSCI ACWI 指数に連動する `ACWI`（2008年3月上場）で代用
 - 預金金利：メガバンクの普通預金金利 年0.5%（2026年11月2日から）
 - 家計簿CSV：架空のデータ（金額の水準は総務省「家計調査」、日本学生支援機構「学生生活調査」などを参考にした目安）
-- 消費者物価指数：e-Stat（総務省統計局）※第4回に使用予定
+- 消費者物価指数：e-Stat（総務省統計局）※第4回に `04_cpi_rates.ipynb` で使用予定
 
 ## 注意
 - APIキーなどの機密情報は GitHub に上げない（`.env`、`.streamlit/secrets.toml` は `.gitignore` 済み）

@@ -13,3 +13,7 @@ data/cache/
 # 機密情報（APIキーなど）
 .env
 .streamlit/secrets.toml
+
+# OSが自動で作るファイル
+.DS_Store
+Thumbs.db
