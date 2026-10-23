@@ -91,61 +91,44 @@ cd notebooks
 
 ## チームでの作業の流れ（git）
 
-`main` から各自のブランチを作って作業し、Pull Request（PR）を出す → メンバーAが確認して `main` に merge します。
+ブランチは作らず、全員が `main` で直接作業して commit・push します（チームで決定）。他の人の push と衝突しないように、**作業前と push 前に必ず `git pull`** します。
 
 ### 最初の1回だけ
 1. GitHub から届いた招待メール（または https://github.com/sakamotosan2525/kakeibo-inflation-app/invitations ）で **招待を承認**する
 2. 上の「[セットアップ（Windows）](#セットアップwindows)」のとおり、**clone して `.venv` を作る**
 
 ### 毎回の作業（コマンドの場合）
-ブランチ名は **`メンバーの記号/内容`**（記号は小文字の a・b・c）にします（例：`b/spending`、`c/living-cost`）。
-
 ```powershell
-git switch main                  # 1. main に移る
-git pull                         # 2. main を最新にする
-git switch -c b/spending         # 3. 自分のブランチを作って移る
-# 4. 作業する（自分のノートブックだけを編集）
-git status                       # 5. 変更したファイルを確認
-git add notebooks/03_spending_analysis.ipynb outputs/03_monthly_balance.png   # 6. 自分のファイルだけ追加
-git commit -m "03：月ごとの収支を集計"                                         # 7. コミット（日本語でOK）
-git push -u origin b/spending                                                 # 8. GitHub に送る
+git switch main                  # 1. main にいることを確認する
+git pull                         # 2. main を最新にする（作業前に必ず）
+# 3. 作業する（自分のノートブックだけを編集）
+git status                       # 4. 変更したファイルを確認
+git add notebooks/03_spending_analysis.ipynb outputs/03_monthly_balance.png   # 5. 自分のファイルだけ追加
+git commit -m "03：月ごとの収支を集計"                                         # 6. コミット（日本語でOK）
+git pull                         # 7. push の前にもう一度最新にする
+git push                         # 8. GitHub に送る
 ```
 
-9. GitHub のリポジトリのページで「Compare & pull request」→ base が `main` になっていることを確認して **Pull Request を作る**
-10. メンバーAが確認して `main` に merge する（直してほしい点があればPRにコメントします。同じブランチで直して commit → `git push` すればPRに反映されます）
-
-merge された後に次の作業をするときは、また 1. から（新しいブランチを作る）。
-
-### main の更新を自分のブランチに取り込む
-他の人の作業が `main` に merge されて、それを使いたいとき（例：`data/cpi_rates.csv` ができた）：
-
-```powershell
-git switch main
-git pull
-git switch b/spending            # 自分のブランチに戻る
-git merge main                   # main の更新を取り込む
-```
+- 8. で push が拒否された（`rejected` と出た）ときは、他の人が先に push しています。`git pull` してからもう一度 `git push` します。
+- `git pull` で「CONFLICT（衝突）」と出たら、自分で直そうとせずにチームに相談します（他人のノートブックを編集していなければ、ふつうは起きません）。
+- 他の人が push した CSV（例：`data/cpi_rates.csv`）を使いたいときも、`git pull` すれば取り込まれます。
 
 ### VS Code の「ソース管理」画面でやる場合
 コマンドに慣れていない人は、VS Code の画面でも同じことができます（左の分岐のアイコン、または `Ctrl+Shift+G`）。
 
 | やること | VS Code での操作 |
 |---|---|
-| main を最新にする | 左下のブランチ名をクリック → `main` を選ぶ → ソース管理の「…」→「プル」 |
-| ブランチを作る | 左下のブランチ名をクリック →「新しいブランチの作成」→ `b/spending` などと入力 |
+| main を最新にする | 左下のブランチ名が `main` になっていることを確認 → ソース管理の「…」→「プル」 |
 | 自分のファイルだけ追加 | 「変更」の一覧で、**自分のファイルの右の「＋」だけ**を押す（一覧の見出しの「＋」は全部追加になるので押さない） |
 | コミット | 上の欄にメッセージを書いて「コミット」 |
-| push | 「ブランチの発行」（2回目からは「変更の同期」） |
+| push | 「変更の同期」（プルしてから push してくれる） |
 | 変更を戻す | 戻したいファイルの右の「↶（変更を破棄）」 |
-| main を取り込む | main を最新にしてから自分のブランチに戻る →「…」→「ブランチ」→「ブランチをマージ…」→ `main` |
-
-Pull Request は GitHub のページで作ります（上の 9.）。
 
 ### 衝突を防ぐルール
 - **他人のノートブックは編集しない**（1つのノートブックは1人だけが編集する）
 - **`git add .` は使わない**（関係ないファイルまで入るため。ファイル名を指定して add する）
 - 他人のノートブックを試しに実行して差分が出たら、`git restore <ファイル>` で元に戻す（例：`git restore notebooks/02_savings_investment_simulation.ipynb`）
-- **`main` に直接 push しない**（必ずブランチ → Pull Request）
+- **作業前と push 前に `git pull`** して、`main` を最新にしておく
 - コミットの前に、ノートブックの「再起動」→「すべてを実行」で**上から順にエラーなく動くか**確かめる
 
 ## 家計簿CSVの仕様（第4回の分析で使う）
