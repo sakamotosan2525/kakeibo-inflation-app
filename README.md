@@ -4,53 +4,77 @@
 
 - 対象：貯金管理をしたい人（主な想定は若者・学生。どの年代でも使えるようにする）
 - 最終目標：Streamlit でWebアプリにし、Streamlit Community Cloud で公開する
-- **現在の段階：データ分析の部分（Jupyterノートブック）を作成中**
+- **現在の段階：Streamlit でアプリを作成中**（データ分析のノートブックはできている。各担当がノートブックの関数を `src/` に移して画面を作る）
+- 家計簿のデータは**サーバーに保存しません**。入力した家計簿はブラウザを開いている間だけ保持し、CSVでダウンロードして自分のPCに保存、次回はアップロードで読み込みます
 
 > ⚠️ 将来の数字は予測ではなく、前提を置いた試算です。投資の結果は保証されず、投資の助言でもありません。
 
-## 分析と担当
+## 画面と担当
 
-| # | 分析 | 担当 | ノートブック |
-|---|---|---|---|
-| 1 | お金の使い方の分析（月ごとの収支、費目別の割合） | メンバーB | `notebooks/03_spending_analysis.ipynb` |
-| 2 | 物価上昇率の計算（e-Statの費目別CPI → `data/cpi_rates.csv`） | メンバーB | `notebooks/04_cpi_rates.ipynb` |
-| 2 | 将来の生活費の予測（今・5年後・10年後の生活費の棒グラフ、収支の折れ線グラフ、費目の円グラフ） | メンバーC | `notebooks/05_living_cost_forecast.ipynb` |
-| 3 | 貯金・投資のシミュレーション（毎月積立の複利計算、yfinance） | メンバーA | `notebooks/02_savings_investment_simulation.ipynb` |
-| - | 架空の家計簿CSV（サンプルデータ） | メンバーA | `notebooks/01_make_sample_kakeibo.ipynb` |
-| - | ノートブックのひな形（コピーして使う） | メンバーA | `notebooks/00_template.ipynb` |
+メンバーは A（リーダー）・B・C・D です。
 
-- **1つのノートブックは1人だけが編集します**（同じ `.ipynb` を複数人で編集すると git で衝突しやすいため）。
-- 新しいノートブックは `00_template.ipynb` をコピーして、上の表の名前に変えて作ります。
-- `outputs/` のPNGの名前はノートブックの番号から始めます（例：`03_monthly_balance.png`）。`02` の既存のPNGはそのままです。
+| 画面（メニュー名） | ファイル | 担当 | 使う関数（`src/`） | 作る内容 |
+|---|---|---|---|---|
+| （入口・共通のサイドバー） | `main.py` | A | `state.py`、`ui.py` | 画面の切り替え、使うデータ・対象の月の選択 |
+| ホーム（今月のまとめ） | `app_pages/home.py` | A | 各画面の関数 | 選んだ月の収入・支出・収支、自分の物価上昇率、10年後の生活費、貯金・投資の試算結果、各画面へのリンク |
+| 家計簿の入力 | `app_pages/kakeibo_input.py` | A（明細CSVの取り込みはC） | `data_io.py`、`statement_import.py` | 1か月分の表での入力、CSVのダウンロード・アップロード、二重入力の確認、明細CSVの取り込み（優先順位2） |
+| 家計簿の分析 | `app_pages/kakeibo_analysis.py` | B（集計）・C（グラフ）、提案はD | `spending.py`、`spending_charts.py`、`advice.py` | 月ごとの収支の折れ線グラフ、費目別の割合、前月比・前年同月比、支出の見直しの提案（優先順位3） |
+| 自分の物価上昇率 | `app_pages/my_inflation.py` | B | `cpi.py` | 全国の物価上昇率、自分の物価上昇率との比較、費目ごとの押し上げ、低め・ふつう・高め |
+| 将来の生活費 | `app_pages/living_cost.py` | C（世帯人数の変化はD） | `living_cost.py`、`household.py` | 今・5年後・10年後の生活費の比較、費目別の内訳、世帯人数の変化（優先順位2） |
+| 貯金・投資の試算 | `app_pages/savings.py` | A | `savings.py` | 毎月積立の貯金・投資の金額と実質の価値、推移のグラフ |
+| 使い方・出典 | `app_pages/guide.py` | B | － | 使い方の手順、試算の前提、データの出典 |
+
+共通の部品（A）：`src/constants.py`（パス・列名・費目・注意書き）、`src/settings.py`（秘密情報）、`src/data_io.py`（家計簿の読み込み・CSV）、`src/state.py`（session_state）、`src/ui.py`（共通の表示）。
+テスト：`tests/test_pages.py`（ひな形はA、以後はDが書き足す）。
+
+### ノートブック（データ分析。`.ipynb` のまま残す）
+
+| 分析 | 担当 | ノートブック |
+|---|---|---|
+| ひな形・架空の家計簿CSV・貯金と投資のシミュレーション | A | `00_template.ipynb`、`01_make_sample_kakeibo.ipynb`、`02_savings_investment_simulation.ipynb` |
+| お金の使い方の分析・費目別CPIの物価上昇率 | B | `03_horie_spending_and_cpi.ipynb` |
+| 将来の生活費の予測 | C | `living_cost_forecast.ipynb` |
 
 ## フォルダ構成
 
 ```
 .
-├── CLAUDE.md              # プロジェクトの前提とルール
-├── README.md
-├── requirements.txt
-├── .github/
-│   └── pull_request_template.md     # Pull Request のひな形
+├── main.py                  # アプリの入口（st.navigation と共通のサイドバー）
+├── app_pages/               # 画面（1ファイル＝1画面）
+│   ├── home.py              # ホーム（今月のまとめ）（A）
+│   ├── kakeibo_input.py     # 家計簿の入力（A）
+│   ├── kakeibo_analysis.py  # 家計簿の分析（B・C）
+│   ├── my_inflation.py      # 自分の物価上昇率（B）
+│   ├── living_cost.py       # 将来の生活費（C）
+│   ├── savings.py           # 貯金・投資の試算（A）
+│   └── guide.py             # 使い方・出典（B）
+├── src/                     # 計算・グラフ・共通の関数
+│   ├── constants.py  settings.py  data_io.py  state.py  ui.py  savings.py   # A
+│   ├── spending.py  cpi.py                                                   # B
+│   ├── spending_charts.py  living_cost.py  statement_import.py               # C
+│   └── household.py  advice.py                                               # D
+├── tests/
+│   ├── conftest.py
+│   └── test_pages.py        # 全画面が例外なく動くかの確認
+├── .streamlit/
+│   └── secrets.toml.example # 秘密情報の書き方の見本（secrets.toml は上げない）
 ├── data/
-│   ├── sample_kakeibo_student.csv   # 架空の家計簿（大学生）※チームのメイン
+│   ├── sample_kakeibo_student.csv   # 架空の家計簿（大学生）
 │   ├── sample_kakeibo_worker.csv    # 架空の家計簿（20代社会人）
-│   ├── cpi_rates.csv                # 費目別の物価上昇率（04で作る）
-│   └── cache/                       # yfinanceで取得したデータ（gitに入れない）
-├── notebooks/
-│   ├── 00_template.ipynb            # ひな形（コピーして使う）
-│   ├── 01_make_sample_kakeibo.ipynb
-│   ├── 02_savings_investment_simulation.ipynb
-│   ├── 03_spending_analysis.ipynb   # メンバーB
-│   ├── 04_cpi_rates.ipynb           # メンバーB
-│   └── 05_living_cost_forecast.ipynb  # メンバーC
-├── outputs/               # グラフのPNG
-└── docs/                  # 作業メモ
+│   ├── cache/               # yfinanceで取得したデータ（gitに入れない）
+│   └── user/                # 個人の家計簿CSVを置く場所（gitに入れない）
+├── notebooks/               # データ分析のノートブック
+├── outputs/                 # ノートブックのグラフPNG
+├── docs/                    # 作業メモ
+├── requirements.txt
+├── pytest.ini
+├── CLAUDE.md                # プロジェクトの前提とルール
+└── .github/pull_request_template.md
 ```
 
-## セットアップ（Windows）
+## セットアップ（Windows・初めての人向け）
 
-Python 3.12 以降を使います。
+Python 3.12 を使います。
 
 ```powershell
 # 1. リポジトリを取得してフォルダに入る
@@ -61,77 +85,101 @@ cd kakeibo-inflation-app
 py -3.12 -m venv .venv
 .venv\Scripts\activate
 
-# 3. ライブラリを入れる
+# 3. ライブラリを入れる（ライブラリが増えたときも、pull の後にこれを実行する）
 python -m pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
 macOS の場合は `python3 -m venv .venv` → `source .venv/bin/activate` です。
 
-> グラフの日本語表示には `matplotlib-fontja`（`import matplotlib_fontja`）を使います。`japanize-matplotlib` は Python 3.12 以降でエラーになるので使いません。
+e-Stat の API を使う画面を手元で動かすときは、`.streamlit/secrets.toml.example` を `.streamlit/secrets.toml` にコピーして `ESTAT_APP_ID` を入れます（`secrets.toml` は GitHub に上げません。環境変数 `ESTAT_APP_ID` でも可）。
 
 ## 実行方法
 
-### VS Code で開く場合
-1. VS Code でこのフォルダを開き、`notebooks/` の `.ipynb` を開く
-2. 右上の「カーネルの選択」→「Python 環境」→ **`.venv`（`.venv\Scripts\python.exe`）** を選ぶ
-3. 「すべて実行」
-
-### コマンドで上から全部実行する場合
+### アプリ
 ```powershell
-cd notebooks
-..\.venv\Scripts\python.exe -m nbconvert --to notebook --execute --inplace 01_make_sample_kakeibo.ipynb
-..\.venv\Scripts\python.exe -m nbconvert --to notebook --execute --inplace 02_savings_investment_simulation.ipynb
+.venv\Scripts\activate
+streamlit run main.py
 ```
+ブラウザで http://localhost:8501 が開きます。止めるときはターミナルで `Ctrl+C`。
+左のサイドバーで「使うデータ」（サンプル：大学生／サンプル：社会人／自分のデータ）と「対象の月」を選びます。
 
-> `jupyter nbconvert` と書くと、PCに入っている別の Python の jupyter が呼ばれて「No such kernel named python3」になることがあります。上のように `.venv` の python から `-m nbconvert` で呼ぶと確実です。
+### テスト
+```powershell
+pytest
+```
+`tests/test_pages.py` が、7つの画面 × 3通りのデータで例外が出ないかを確かめます。
 
-- `02` を初めて実行すると、yfinance で株価・為替を取得して `data/cache/` に保存します（2回目以降はそれを読み込む）。最新のデータに取り直したいときは `data/cache/` のCSVを削除してから実行します。
-- `02` の冒頭の「パラメータ」のセル（積立額・銘柄・期間・物価上昇率など）を変えて上から実行し直すと、表・グラフ・`outputs/` のPNGがすべて更新されます。
+### ノートブック
+VS Code で `notebooks/` の `.ipynb` を開き、右上の「カーネルの選択」→「Python 環境」→ **`.venv`** を選んで「すべて実行」します。
+コマンドの場合は `cd notebooks` → `..\.venv\Scripts\python.exe -m nbconvert --to notebook --execute --inplace <ノートブック名>`（`jupyter nbconvert` だと別の Python が呼ばれることがある）。
+
+- `02` を初めて実行すると、yfinance で株価・為替を取得して `data/cache/` に保存します（2回目以降はそれを読み込む）。
 
 ## チームでの作業の流れ（git）
 
-ブランチは作らず、全員が `main` で直接作業して commit・push します（チームで決定）。他の人の push と衝突しないように、**作業前と push 前に必ず `git pull`** します。
+授業の「共同開発の基本的な手順」に合わせて、**ブランチで作業し、Pull Request を出し、リーダー（A）が merge します**。
+
+- **リーダー（A）**：main を管理し、メンバーの Pull Request を確認して merge する
+- **メンバー**：作業前に main を pull → 自分の作業用のブランチを作る → 自分の担当のファイルだけ作る・直す → ブランチを push → main への Pull Request を作る → merge 後に main を pull して手元を更新する
+- **全員**：main を直接編集・push しない。作業を始める前と merge の後に main を最新にする。`.venv` は上げず、`requirements.txt` でライブラリを共有する
 
 ### 最初の1回だけ
 1. GitHub から届いた招待メール（または https://github.com/sakamotosan2525/kakeibo-inflation-app/invitations ）で **招待を承認**する
-2. 上の「[セットアップ（Windows）](#セットアップwindows)」のとおり、**clone して `.venv` を作る**
+2. 上の「セットアップ（Windows・初めての人向け）」のとおり、**clone して `.venv` を作る**
 
-### 毎回の作業（コマンドの場合）
+### 毎回の作業（コマンドの場合。例：メンバーBが集計を作る）
 ```powershell
-git switch main                  # 1. main にいることを確認する
-git pull                         # 2. main を最新にする（作業前に必ず）
-# 3. 作業する（自分のノートブックだけを編集）
-git status                       # 4. 変更したファイルを確認
-git add notebooks/03_spending_analysis.ipynb outputs/03_monthly_balance.png   # 5. 自分のファイルだけ追加
-git commit -m "03：月ごとの収支を集計"                                         # 6. コミット（日本語でOK）
-git pull                         # 7. push の前にもう一度最新にする
-git push                         # 8. GitHub に送る
+git switch main                       # 1. main に移る
+git pull                              # 2. main を最新にする（作業前に必ず）
+pip install -r requirements.txt       #    （ライブラリが増えていたら入る）
+git switch -c feature/b-spending      # 3. 自分の作業用のブランチを作る（2回目以降は git switch feature/b-spending）
+# 4. 自分の担当のファイルだけ作る・直す（例：src/spending.py、app_pages/kakeibo_analysis.py の集計の部分）
+streamlit run main.py                 # 5. 自分の画面がエラーなく動くか確かめる
+pytest                                #    テストが通るか確かめる
+git status                            # 6. 変更したファイルを確認
+git add src/spending.py app_pages/kakeibo_analysis.py   # 7. 自分のファイルだけ追加（git add . は使わない）
+git commit -m "家計簿の集計：月ごとの収支を作った"    # 8. コミット（日本語でOK）
+git push -u origin feature/b-spending  # 9. ブランチを GitHub に送る
 ```
+10. GitHub のリポジトリの画面に出る「Compare & pull request」を押し、base が `main` になっていることを確かめて、ひな形の項目を埋めて Pull Request を作る（`gh pr create` でも可）
+11. リーダー（A）が確認して merge したら、`git switch main` → `git pull` で手元を更新する。次の作業は 3. から新しいブランチで始める
 
-- 8. で push が拒否された（`rejected` と出た）ときは、他の人が先に push しています。`git pull` してからもう一度 `git push` します。
-- `git pull` で「CONFLICT（衝突）」と出たら、自分で直そうとせずにチームに相談します（他人のノートブックを編集していなければ、ふつうは起きません）。
-- 他の人が push した CSV（例：`data/cpi_rates.csv`）を使いたいときも、`git pull` すれば取り込まれます。
+- ブランチ名の例：`feature/a-input`、`feature/b-spending`、`feature/b-cpi`、`feature/c-charts`、`feature/c-living-cost`、`feature/d-tests`
+- `git pull` で「CONFLICT（衝突）」と出たら、自分で直そうとせずにチームに相談します（自分の担当のファイルだけを変更していれば、ふつうは起きません）。
 
 ### VS Code の「ソース管理」画面でやる場合
-コマンドに慣れていない人は、VS Code の画面でも同じことができます（左の分岐のアイコン、または `Ctrl+Shift+G`）。
-
 | やること | VS Code での操作 |
 |---|---|
-| main を最新にする | 左下のブランチ名が `main` になっていることを確認 → ソース管理の「…」→「プル」 |
-| 自分のファイルだけ追加 | 「変更」の一覧で、**自分のファイルの右の「＋」だけ**を押す（一覧の見出しの「＋」は全部追加になるので押さない） |
+| main を最新にする | 左下のブランチ名をクリック → `main` を選ぶ → ソース管理の「…」→「プル」 |
+| ブランチを作る | 左下のブランチ名をクリック →「新しいブランチの作成」→ 名前（例：`feature/b-spending`）を入れる |
+| 自分のファイルだけ追加 | 「変更」の一覧で、**自分のファイルの右の「＋」だけ**を押す（見出しの「＋」は全部追加になるので押さない） |
 | コミット | 上の欄にメッセージを書いて「コミット」 |
-| push | 「変更の同期」（プルしてから push してくれる） |
+| push | 「ブランチの発行」（2回目以降は「変更の同期」） |
 | 変更を戻す | 戻したいファイルの右の「↶（変更を破棄）」 |
 
 ### 衝突を防ぐルール
-- **他人のノートブックは編集しない**（1つのノートブックは1人だけが編集する）
-- **`git add .` は使わない**（関係ないファイルまで入るため。ファイル名を指定して add する）
-- 他人のノートブックを試しに実行して差分が出たら、`git restore <ファイル>` で元に戻す（例：`git restore notebooks/02_savings_investment_simulation.ipynb`）
-- **作業前と push 前に `git pull`** して、`main` を最新にしておく
-- コミットの前に、ノートブックの「再起動」→「すべてを実行」で**上から順にエラーなく動くか**確かめる
+- **自分の担当の `app_pages/`・`src/` のファイルだけを変更する**（他人のファイル・ノートブックは編集しない）
+- **`git add .` は使わない**（ファイル名を指定して add する）
+- 他人のノートブックを試しに実行して差分が出たら、`git restore <ファイル>` で元に戻す
+- 共通の部品（`src/constants.py` など A のファイル）に足してほしいものがあれば、Pull Request のコメントやチームで A に頼む
 
-## 家計簿CSVの仕様（第4回の分析で使う）
+## 公開の手順（Streamlit Community Cloud）
+
+リーダー（A）が、リポジトリを public にしてから行います。
+
+1. https://share.streamlit.io に GitHub のアカウントでログインする
+2. 「Create app」から GitHub のリポジトリのアプリを作る
+3. Repository：`sakamotosan2525/kakeibo-inflation-app`、Branch：`main`、**Main file path：`main.py`**
+4. 「Advanced settings」で **Python のバージョンに 3.12** を選び、**Secrets** に次のように貼る（値は e-Stat のアプリケーションID）
+   ```toml
+   ESTAT_APP_ID = "ここにアプリケーションID"
+   ```
+5. 「Deploy」を押す。以後は main に merge するたびに自動で更新される
+
+- 公開されるので、ファイルやコメントに実名・APIキー・本物の家計簿データを書かない（メンバーは A〜D の記号で書く）
+
+## 家計簿CSVの仕様（アプリの家計簿も同じ形）
 
 `data/sample_kakeibo_student.csv`（メイン）と `data/sample_kakeibo_worker.csv`。**架空のデータ**です。
 
@@ -164,16 +212,18 @@ git push                         # 8. GitHub に送る
 - 物価上昇：食料は年4%、光熱・水道は年3%、その他は年1%のペースでゆるやかに上がる
 - 乱数のシードは固定（何回実行しても同じデータ）
 
+アプリでは `src/data_io.py` の `normalize_kakeibo()` でこの形（日付は日付型、金額は整数）にそろえます。利用者がダウンロードするCSVも同じ形です。
+
 人物像を増やすときは、`01` のノートブックの `PROFILES` に辞書を1つ追加して `save_kakeibo("新しいキー")` を実行します。
 
 ## データの受け渡し（CSV）
 
-ノートブックどうしでデータを渡すときは、**`data/` に CSV を保存して、使う側がそれを読み込みます**（他人のノートブックの変数や関数を直接使わない）。
+（ノートブックの段階の決まり）ノートブックどうしでデータを渡すときは、**`data/` に CSV を保存して、使う側がそれを読み込みます**（他人のノートブックの変数や関数を直接使わない）。
 受け渡しのCSVが増えたら、ここに仕様を追記します。
 
 ### `data/cpi_rates.csv`（費目別の物価上昇率）※案（チームで確認して確定）
 
-- 作る：`04_cpi_rates.ipynb`（メンバーB） → 読む：`05_living_cost_forecast.ipynb`（メンバーC）、`02_savings_investment_simulation.ipynb`（メンバーA）
+- 作る：`03_horie_spending_and_cpi.ipynb`（メンバーB） → 読む：`living_cost_forecast.ipynb`（メンバーC）、`02_savings_investment_simulation.ipynb`（メンバーA）
 - 文字コード：UTF-8（BOM付き）。保存は `df.to_csv(path, index=False, encoding="utf-8-sig")`、読み込みは `pd.read_csv(path, encoding="utf-8-sig")`
 - 行：10大費目（食料、住居、光熱・水道、家具・家事用品、被服及び履物、保健医療、交通・通信、教育、教養娯楽、諸雑費）と「総合」の11行
 
@@ -191,7 +241,7 @@ git push                         # 8. GitHub に送る
 総合,0.0xx,0.0xx,0.0xx
 ```
 
-- 期間・出典（e-Statの表の名前）・3パターンの決め方は、メンバーBが `04` で決めてここに追記する
+- 期間・出典（e-Statの表の名前）・3パターンの決め方は、メンバーBが `03_horie_spending_and_cpi.ipynb` で決めてここに追記する
   - 期間：（未定）
   - 出典：（未定）
   - 低め・ふつう・高めの決め方：（未定）
@@ -202,8 +252,9 @@ git push                         # 8. GitHub に送る
   - オルカン（eMAXIS Slim 全世界株式）は2018年設定で20年分のデータがないため、同じ MSCI ACWI 指数に連動する `ACWI`（2008年3月上場）で代用
 - 預金金利：メガバンクの普通預金金利 年0.5%（2026年11月2日から）
 - 家計簿CSV：架空のデータ（金額の水準は総務省「家計調査」、日本学生支援機構「学生生活調査」などを参考にした目安）
-- 消費者物価指数：e-Stat（総務省統計局）※第4回に `04_cpi_rates.ipynb` で使用予定
+- 消費者物価指数：e-Stat（総務省統計局）（`03_horie_spending_and_cpi.ipynb`、アプリでは `src/cpi.py`）
 
 ## 注意
-- APIキーなどの機密情報は GitHub に上げない（`.env`、`.streamlit/secrets.toml` は `.gitignore` 済み）
+- APIキーなどの機密情報は GitHub に上げない（`.env`、`.streamlit/secrets.toml` は `.gitignore` 済み。書き方は `.streamlit/secrets.toml.example`）
+- 本物の家計簿・明細のCSVは GitHub に上げない（`data/user/` に置けば `.gitignore` 済み）
 - ファイル名・フォルダ名は英数字にする

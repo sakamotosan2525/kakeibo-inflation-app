@@ -1,6 +1,7 @@
 # 動作確認したバージョン（2026-10-16, Python 3.12.10）
 # pandas 3.0.6 / numpy 2.5.4 / matplotlib 3.11.2 / yfinance 1.7.0 / matplotlib-fontja 1.1.0
 # yfinance は Yahoo! Finance の仕様変更に合わせて頻繁に更新されるので、バージョンを固定せず最新版を使う
+# 他のライブラリも同じ方針で、バージョンを固定しない
 pandas
 numpy
 matplotlib
@@ -8,3 +9,9 @@ yfinance
 matplotlib-fontja
 ipykernel
 nbconvert
+# Webアプリ（Streamlit）
+streamlit
+# e-Stat API の呼び出し
+requests
+# 動作確認（テスト）
+pytest

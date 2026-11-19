@@ -17,3 +17,9 @@ data/cache/
 # OSが自動で作るファイル
 .DS_Store
 Thumbs.db
+
+# 個人の家計簿CSV（本物のデータはGitHubに上げない）
+data/user/
+
+# pytest
+.pytest_cache/
