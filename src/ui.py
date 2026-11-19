@@ -9,7 +9,7 @@ from src.constants import DISCLAIMER_FORECAST, DISCLAIMER_INVEST
 from src.state import get_kakeibo
 
 # 家計簿の入力画面のファイル（st.page_link のリンク先）
-INPUT_PAGE = "pages/kakeibo_input.py"
+INPUT_PAGE = "app_pages/kakeibo_input.py"
 
 
 def require_kakeibo():

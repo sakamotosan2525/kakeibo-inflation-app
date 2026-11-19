@@ -3,13 +3,13 @@
 - 
 
 ## 変更したファイル
-<!-- 例：src/spending.py、pages/kakeibo_analysis.py -->
+<!-- 例：src/spending.py、app_pages/kakeibo_analysis.py -->
 - 
 
 ## チェック（できたら [ ] を [x] にする）
 
-### アプリ（main.py・pages/・src/・tests/）
-- [ ] 自分の担当の `pages/`・`src/` のファイルだけを変更した（他人のファイルは変更していない）
+### アプリ（main.py・app_pages/・src/・tests/）
+- [ ] 自分の担当の `app_pages/`・`src/` のファイルだけを変更した（他人のファイルは変更していない）
 - [ ] `streamlit run main.py` で、自分の画面がエラーなく動いた（サンプル：大学生／サンプル：社会人／自分のデータ の3通り）
 - [ ] `pytest` が通った
 - [ ] `src/` の関数は計算とグラフに分け、`st.` を使っていない（決まりの例外を除く）。日本語のdocstringを書いた

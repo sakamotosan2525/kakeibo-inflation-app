@@ -6,7 +6,7 @@
 - 物価上昇率のパターン（低め・ふつう・高め）から、今・5年後・10年後の生活費を計算する
 - 今・5年後・10年後の生活費の棒グラフ、費目別の内訳
 物価上昇率は src/cpi.py（B）の関数の結果を受け取る。
-使う画面：pages/living_cost.py、pages/home.py
+使う画面：app_pages/living_cost.py、app_pages/home.py
 
 関数の決まり（全員共通。CLAUDE.md にも同じことを書いている）
 - 家計簿は「日付・区分・費目・金額・メモ」の列のDataFrameで受け取る

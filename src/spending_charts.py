@@ -5,7 +5,7 @@
 - 月ごとの収入・支出・収支の折れ線グラフ
 - 費目別の割合の円グラフ
 集計は src/spending.py（B）の関数の結果を受け取って描く。
-使う画面：pages/kakeibo_analysis.py
+使う画面：app_pages/kakeibo_analysis.py
 
 関数の決まり（全員共通。CLAUDE.md にも同じことを書いている）
 - 家計簿は「日付・区分・費目・金額・メモ」の列のDataFrameで受け取る

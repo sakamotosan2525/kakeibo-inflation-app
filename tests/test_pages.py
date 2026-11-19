@@ -8,7 +8,7 @@
     at = AppTest.from_file(str(MAIN_PATH), default_timeout=30)  # main.py を読み込む
     at.run()                                         # 1回動かす（最初はホーム画面）
     at.selectbox(key=WIDGET_DATA_CHOICE).select("自分のデータ").run()  # サイドバーのデータを切り替える
-    at.switch_page("pages/living_cost.py").run()     # 画面を切り替えて動かす
+    at.switch_page("app_pages/living_cost.py").run()     # 画面を切り替えて動かす
     assert not at.exception                          # 例外（エラー）が出ていない
     assert at.title[0].value == "将来の生活費"         # タイトルが出ている
     assert "先に家計簿を" in at.info[0].value          # st.info の文章を調べる
@@ -36,21 +36,21 @@ MAIN_PATH = ROOT_DIR / "main.py"
 
 # 画面のファイル → タイトル（main.py の st.navigation と同じ順）
 PAGES = {
-    "pages/home.py": "ホーム（今月のまとめ）",
-    "pages/kakeibo_input.py": "家計簿の入力",
-    "pages/kakeibo_analysis.py": "家計簿の分析",
-    "pages/my_inflation.py": "自分の物価上昇率",
-    "pages/living_cost.py": "将来の生活費",
-    "pages/savings.py": "貯金・投資の試算",
-    "pages/guide.py": "使い方・出典",
+    "app_pages/home.py": "ホーム（今月のまとめ）",
+    "app_pages/kakeibo_input.py": "家計簿の入力",
+    "app_pages/kakeibo_analysis.py": "家計簿の分析",
+    "app_pages/my_inflation.py": "自分の物価上昇率",
+    "app_pages/living_cost.py": "将来の生活費",
+    "app_pages/savings.py": "貯金・投資の試算",
+    "app_pages/guide.py": "使い方・出典",
 }
 
 # 家計簿のデータを使う画面（データがないと案内を出して止まる）
 PAGES_NEED_KAKEIBO = [
-    "pages/home.py",
-    "pages/kakeibo_analysis.py",
-    "pages/my_inflation.py",
-    "pages/living_cost.py",
+    "app_pages/home.py",
+    "app_pages/kakeibo_analysis.py",
+    "app_pages/my_inflation.py",
+    "app_pages/living_cost.py",
 ]
 
 
@@ -97,8 +97,8 @@ def test_sidebar_choice_kept_after_page_switch():
     """サイドバーで選んだデータと月は、画面を切り替えても変わらない。"""
     at = make_app(DATA_WORKER)
     at.selectbox(key=WIDGET_TARGET_MONTH).select("2025-04").run()
-    at.switch_page("pages/guide.py").run()
-    at.switch_page("pages/home.py").run()
+    at.switch_page("app_pages/guide.py").run()
+    at.switch_page("app_pages/home.py").run()
     assert not at.exception
     assert at.session_state[KEY_DATA_CHOICE] == DATA_WORKER
     assert at.session_state[KEY_TARGET_MONTH] == "2025-04"

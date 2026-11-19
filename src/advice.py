@@ -3,7 +3,7 @@
 作る予定の関数：
 - 家計簿の集計（src/spending.py）の結果から、割合が大きい・増えている費目を見つけ、
   支出の見直しの提案の文章を返す（提案は目安であり、助言ではないことを明記する）
-使う画面：pages/kakeibo_analysis.py
+使う画面：app_pages/kakeibo_analysis.py
 
 関数の決まり（全員共通。CLAUDE.md にも同じことを書いている）
 - 家計簿は「日付・区分・費目・金額・メモ」の列のDataFrameで受け取る

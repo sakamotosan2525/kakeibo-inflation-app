@@ -5,7 +5,7 @@
   simulate_savings、to_real_value、build_simulation、plot_simulation など
 - 毎月積立の複利計算（numpy）、実質の価値
 - yfinance の過去データから投資の仮の年率を決める（取得データは CACHE_DIR に置く）
-使う画面：pages/savings.py、pages/home.py
+使う画面：app_pages/savings.py、app_pages/home.py
 
 関数の決まり（全員共通。CLAUDE.md にも同じことを書いている）
 - 家計簿は「日付・区分・費目・金額・メモ」の列のDataFrameで受け取る

@@ -7,7 +7,7 @@
   引数で受け取る。取得の関数には @st.cache_data を付けてよい）
 - 物価上昇率（前年同月比、年率）と、低め・ふつう・高めの3パターン
 - 自分の物価上昇率（自分の費目の割合で重み付け）
-使う画面：pages/my_inflation.py、pages/living_cost.py、pages/home.py
+使う画面：app_pages/my_inflation.py、app_pages/living_cost.py、app_pages/home.py
 
 関数の決まり（全員共通。CLAUDE.md にも同じことを書いている）
 - 家計簿は「日付・区分・費目・金額・メモ」の列のDataFrameで受け取る

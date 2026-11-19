@@ -71,13 +71,13 @@ render_sidebar()
 # 画面の一覧（メニューに出る順）。ファイル名は英数字、メニュー名は title で付ける
 pg = st.navigation(
     [
-        st.Page("pages/home.py", title="ホーム（今月のまとめ）", icon=":material/home:", default=True),
-        st.Page("pages/kakeibo_input.py", title="家計簿の入力", icon=":material/edit_note:"),
-        st.Page("pages/kakeibo_analysis.py", title="家計簿の分析", icon=":material/bar_chart:"),
-        st.Page("pages/my_inflation.py", title="自分の物価上昇率", icon=":material/trending_up:"),
-        st.Page("pages/living_cost.py", title="将来の生活費", icon=":material/payments:"),
-        st.Page("pages/savings.py", title="貯金・投資の試算", icon=":material/savings:"),
-        st.Page("pages/guide.py", title="使い方・出典", icon=":material/help:"),
+        st.Page("app_pages/home.py", title="ホーム（今月のまとめ）", icon=":material/home:", default=True),
+        st.Page("app_pages/kakeibo_input.py", title="家計簿の入力", icon=":material/edit_note:"),
+        st.Page("app_pages/kakeibo_analysis.py", title="家計簿の分析", icon=":material/bar_chart:"),
+        st.Page("app_pages/my_inflation.py", title="自分の物価上昇率", icon=":material/trending_up:"),
+        st.Page("app_pages/living_cost.py", title="将来の生活費", icon=":material/payments:"),
+        st.Page("app_pages/savings.py", title="貯金・投資の試算", icon=":material/savings:"),
+        st.Page("app_pages/guide.py", title="使い方・出典", icon=":material/help:"),
     ]
 )
 pg.run()

@@ -17,13 +17,13 @@
 | 画面（メニュー名） | ファイル | 担当 | 使う関数 |
 |---|---|---|---|
 | 入口・共通のサイドバー | `main.py` | A | `src/state.py`、`src/ui.py` |
-| ホーム（今月のまとめ） | `pages/home.py` | A | 各画面の関数 |
-| 家計簿の入力 | `pages/kakeibo_input.py` | A（明細CSVの取り込みはC） | `src/data_io.py`、`src/statement_import.py` |
-| 家計簿の分析 | `pages/kakeibo_analysis.py` | B（集計）・C（グラフ）、提案はD | `src/spending.py`、`src/spending_charts.py`、`src/advice.py` |
-| 自分の物価上昇率 | `pages/my_inflation.py` | B | `src/cpi.py` |
-| 将来の生活費 | `pages/living_cost.py` | C（世帯人数の変化はD） | `src/living_cost.py`、`src/household.py` |
-| 貯金・投資の試算 | `pages/savings.py` | A | `src/savings.py` |
-| 使い方・出典 | `pages/guide.py` | B | － |
+| ホーム（今月のまとめ） | `app_pages/home.py` | A | 各画面の関数 |
+| 家計簿の入力 | `app_pages/kakeibo_input.py` | A（明細CSVの取り込みはC） | `src/data_io.py`、`src/statement_import.py` |
+| 家計簿の分析 | `app_pages/kakeibo_analysis.py` | B（集計）・C（グラフ）、提案はD | `src/spending.py`、`src/spending_charts.py`、`src/advice.py` |
+| 自分の物価上昇率 | `app_pages/my_inflation.py` | B | `src/cpi.py` |
+| 将来の生活費 | `app_pages/living_cost.py` | C（世帯人数の変化はD） | `src/living_cost.py`、`src/household.py` |
+| 貯金・投資の試算 | `app_pages/savings.py` | A | `src/savings.py` |
+| 使い方・出典 | `app_pages/guide.py` | B | － |
 
 ## 関数（`src/`）と担当
 
@@ -77,9 +77,9 @@
 - 家計簿のデータを使う画面は、最初に `df = require_kakeibo()` を呼ぶ
 
 ## ルール
-- アプリのコード（`main.py`、`pages/`、`src/`、`tests/`）は `.py` で作る。ノートブックの分析は `.ipynb` のまま残す（新しい分析を `.py` で作らない）
+- アプリのコード（`main.py`、`app_pages/`、`src/`、`tests/`）は `.py` で作る。ノートブックの分析は `.ipynb` のまま残す（新しい分析を `.py` で作らない）
 - 他人のノートブックのコードはコピーしない。ノートブックの関数を `src/` に移すのは、そのノートブックの担当者
-- 自分の担当の `pages/`・`src/` のファイルだけを変更する
+- 自分の担当の `app_pages/`・`src/` のファイルだけを変更する
 - ファイル名・フォルダ名は英数字にする（画面の日本語名は `st.Page` の title で付ける）
 - ライブラリは `requirements.txt` で共有し、バージョンは固定しない
 - ノートブックのルール（これまでどおり）
@@ -101,8 +101,8 @@
 ## 技術メモ
 - 仮想環境：プロジェクト直下の `.venv`（Python 3.12）
 - 起動：`streamlit run main.py`、テスト：`pytest`（`pytest.ini` で `src` を import できるようにしている）
-- `tests/conftest.py` で、AppTest のときだけ Streamlit の `pages/` フォルダの自動判定を切っている（理由はファイルのdocstring）
+- 画面のフォルダは `app_pages/`。`pages/` という名前にすると Streamlit が古い方式の複数画面だと判定し、起動直後にメニューが英語名で出るなどするので使わない
 - サイドバーの選択は、保存用のキーとウィジェット用のキーを分けて `on_change` で写している（画面を切り替えても値が消えないようにするため。`src/state.py`）
 - グラフの日本語表示は `matplotlib-fontja`（`import matplotlib_fontja`）。`japanize-matplotlib` は Python 3.12 以降でエラーになるので使わない
-- フォルダ：`data/`（CSV）、`data/cache/`（yfinance取得データ。gitに入れない）、`data/user/`（個人の家計簿。gitに入れない）、`notebooks/`、`outputs/`（ノートブックのグラフPNG）、`pages/`、`src/`、`tests/`、`docs/`（作業メモ）
+- フォルダ：`data/`（CSV）、`data/cache/`（yfinance取得データ。gitに入れない）、`data/user/`（個人の家計簿。gitに入れない）、`notebooks/`、`outputs/`（ノートブックのグラフPNG）、`app_pages/`、`src/`、`tests/`、`docs/`（作業メモ）
 - ノートブック：各セルの前に日本語のMarkdown、計算式には日本語コメント、関数にはdocstring
