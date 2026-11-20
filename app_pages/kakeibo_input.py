@@ -1,25 +1,344 @@
 """家計簿の入力（担当：メンバーA。明細CSVの取り込みはメンバーC）。
 
-作る内容（次の作業で作る）
-- 年月を選び、1か月分を表にまとめて入力（費目はプルダウン）
-- CSVのダウンロード・アップロード（データはサーバーに保存しない）
-- 同じ月の二重入力の確認
-- 優先順位2：銀行・カードの明細CSVの取り込み（メンバーC、src/statement_import.py）
-使う部品：st.selectbox、st.data_editor、st.form、st.form_submit_button、
+- 1か月分のまとめ入力：年月を選び、収入と支出を表（st.data_editor）でまとめて入れる
+- 固定費の登録：家賃・スマホ代・サブスクなどを登録し、まだ入力していない月の表に最初から入れる
+- CSVで保存・読み込み：自分のデータをダウンロード（利用者のPCに保存）、次回はアップロードで読み込む
+- 編集するのはいつも「自分のデータ」（サンプルは変わらない）。データはサーバーに保存しない
+
+計算（表から行を作る・上書きと追加でまとめる・固定費の重複の確認・CSVの読み書き）は src/data_io.py、
+session_state の読み書きは src/state.py の関数を使う。
+使う部品：st.selectbox、st.data_editor、st.form、st.form_submit_button、st.radio、
           st.file_uploader、st.download_button
 """
 
+import pandas as pd
 import streamlit as st
 
-from src.ui import show_placeholder
+from src.constants import (
+    AMOUNT_MAX,
+    AMOUNT_MIN,
+    COL_AMOUNT,
+    COL_CATEGORY,
+    COL_DATE,
+    COL_KIND,
+    COL_MEMO,
+    CPI_CATEGORIES,
+    DATA_USER,
+    INCOME_CATEGORIES,
+    KIND_EXPENSE,
+    KIND_INCOME,
+    KINDS,
+)
+from src.data_io import (
+    MERGE_APPEND,
+    MERGE_MODES,
+    add_fixed_costs,
+    clean_fixed_costs,
+    editor_table,
+    fixed_costs_to_csv_bytes,
+    input_month_options,
+    merge_kakeibo,
+    month_rows,
+    months_in,
+    read_fixed_costs_csv,
+    read_kakeibo_csv,
+    rows_from_editor,
+    to_csv_bytes,
+)
+from src.state import (
+    KEY_INPUT_MONTH,
+    WIDGET_INPUT_MONTH,
+    bind_widget,
+    get_data_choice,
+    get_editor_version,
+    get_fixed_costs,
+    get_input_month,
+    get_user_kakeibo,
+    mark_downloaded,
+    mark_fixed_downloaded,
+    pop_message,
+    reset_editors,
+    set_fixed_costs,
+    set_message,
+    set_user_kakeibo,
+    use_user_data,
+)
+
+# 部品の key（テストで探しやすいように付ける）。ファイルの選択欄は、読み込んだあとに空に戻すため
+# 「key_番号」（番号は get_editor_version()）にする
+KEY_SAVE_MODE = "input_save_mode"
+KEY_APPLY_FIXED = "input_apply_fixed"
+KEY_DOWNLOAD_KAKEIBO = "download_kakeibo"
+KEY_UPLOAD_KAKEIBO = "upload_kakeibo"
+KEY_UPLOAD_MODE = "upload_mode"
+KEY_LOAD_KAKEIBO = "load_kakeibo"
+KEY_DOWNLOAD_FIXED = "download_fixed"
+KEY_UPLOAD_FIXED = "upload_fixed"
+KEY_LOAD_FIXED = "load_fixed"
+
+MODE_HELP = "上書き：その月の今までの内容を消して、新しい内容に置きかえます。追加：今までの内容を残して足します。"
+
+
+def month_label(month: str) -> str:
+    """"2026-10" を "2026年10月" にする。"""
+    return f"{month[:4]}年{int(month[5:])}月"
+
+
+def skipped_text(skipped: dict[str, int]) -> str:
+    """読み飛ばした行の {理由: 件数} を「◯行を読み飛ばしました（理由：◯行、…）」の文にする。"""
+    detail = "、".join(f"{reason}：{n}行" for reason, n in skipped.items())
+    return f"{sum(skipped.values())}行を読み飛ばしました（{detail}）。"
+
+
+def finish(message: str) -> None:
+    """保存・読み込みのあとの共通の処理：使うデータを自分のデータにし、お知らせを入れて描き直す。
+
+    サイドバーは画面より先に描かれるので、st.rerun() で描き直してサイドバーにも反映する。
+    """
+    use_user_data()
+    set_message(message)
+    st.rerun()
+
+
+def editor_config(categories: list[str]) -> dict:
+    """入力の表（st.data_editor）の列の設定：費目はプルダウン、金額は範囲を決めた整数。"""
+    return {
+        COL_CATEGORY: st.column_config.SelectboxColumn("費目", options=categories),
+        COL_AMOUNT: st.column_config.NumberColumn(
+            "金額（円）", min_value=AMOUNT_MIN, max_value=AMOUNT_MAX, step=1, format="localized"
+        ),
+        COL_MEMO: st.column_config.TextColumn("メモ", max_chars=50),
+    }
+
+
+def show_kakeibo_table(df: pd.DataFrame) -> None:
+    """家計簿の行を、日付を "YYYY-MM-DD" にして表で見せる。"""
+    view = df.copy()
+    view[COL_DATE] = view[COL_DATE].dt.strftime("%Y-%m-%d")
+    st.dataframe(view, hide_index=True, column_config={COL_AMOUNT: st.column_config.NumberColumn("金額（円）", format="localized")})
+
 
 st.title("家計簿の入力")
-show_placeholder(
-    "A（明細CSVの取り込みはC）",
-    [
-        "年月を選び、1か月分を表にまとめて入力する（費目はプルダウン）",
-        "CSVのダウンロード・アップロード（データはサーバーに保存しない）",
-        "同じ月の二重入力の確認",
-        "優先順位2：銀行・カードの明細CSVの取り込み（メンバーC）",
-    ],
-)
+if get_data_choice() != DATA_USER:
+    st.info("入力した内容は「自分のデータ」に入ります（サンプルは変わりません）。")
+
+message = pop_message()
+if message:
+    st.success(message)
+
+user_df = get_user_kakeibo()
+fixed = get_fixed_costs()
+version = get_editor_version()
+
+tab_month, tab_fixed, tab_csv = st.tabs(["1か月分の入力", "固定費の登録", "CSVで保存・読み込み"])
+
+# =====================================================================
+# 1か月分のまとめ入力
+# =====================================================================
+with tab_month:
+    # 年月（初期値は先月。月初めに先月分を入力する使い方のため）
+    month_options = input_month_options()
+    st.selectbox(
+        "入力する年月",
+        month_options,
+        format_func=month_label,
+        **bind_widget(KEY_INPUT_MONTH, WIDGET_INPUT_MONTH, options=month_options, default=month_options[1]),
+    )
+    month = get_input_month()
+    label = month_label(month)
+    existing = month_rows(user_df, month)
+    has_month = not existing.empty
+
+    # その月のデータがまだないときだけ、表に固定費を最初から入れておく
+    prefill = None if has_month else fixed
+    if not has_month and not fixed.empty:
+        st.caption("登録した固定費を最初から入れています。金額が違う月は直してください。")
+
+    # 編集のたびに画面が動き直さないように、表は st.form に入れて保存のボタンでまとめて送る
+    # （表の key に年月と番号を付け、年月を変えたときや保存したあとは新しい表にする）
+    with st.form(f"month_form_{month}_{version}"):
+        st.markdown(f"**{label}の収入**")
+        income = st.data_editor(
+            editor_table(prefill, KIND_INCOME),
+            key=f"income_editor_{month}_{version}",
+            num_rows="dynamic",
+            hide_index=True,
+            column_config=editor_config(INCOME_CATEGORIES),
+        )
+        st.markdown(f"**{label}の支出**")
+        expense = st.data_editor(
+            editor_table(prefill, KIND_EXPENSE),
+            key=f"expense_editor_{month}_{version}",
+            num_rows="dynamic",
+            hide_index=True,
+            column_config=editor_config(CPI_CATEGORIES),
+        )
+        st.caption("行は表の下の「＋」で増やせます。金額が空・0の行は保存しません。")
+
+        mode = MERGE_APPEND
+        if has_month:
+            st.warning(f"{label}のデータがもう{len(existing)}件あります。保存のしかたを選んでください。")
+            mode = st.radio("同じ月のデータの扱い", MERGE_MODES, index=1, horizontal=True,
+                            help=MODE_HELP, key=KEY_SAVE_MODE)
+        submitted = st.form_submit_button("この月の分を保存", type="primary")
+
+    if submitted:
+        rows, skipped = rows_from_editor(income, expense, month)
+        if rows.empty:
+            st.warning("保存する行がありません（金額を入れた行がありません）。")
+        else:
+            set_user_kakeibo(merge_kakeibo(user_df, rows, mode))
+            reset_editors()
+            text = f"{label}の{len(rows)}件を「自分のデータ」に保存しました（{mode}）。"
+            if skipped:
+                text += skipped_text(skipped)
+            finish(text + "閉じる前に「CSVで保存・読み込み」からダウンロードしてください。")
+
+    if has_month:
+        # その月のデータがもうあるときは自動で入れず、ボタンを押したときだけ固定費を足す
+        # （フォームの中に st.button は置けないので、フォームの外に置く）
+        if not fixed.empty:
+            if st.button("固定費を反映", key=KEY_APPLY_FIXED,
+                         help="登録した固定費のうち、この月にまだない行（区分・費目・金額・メモが同じ行がない）を足します。"):
+                new_df, added, dup = add_fixed_costs(user_df, fixed, month)
+                if added:
+                    set_user_kakeibo(new_df)
+                    finish(f"{label}に固定費を{added}件足しました（{dup}件は同じ行があったので足しませんでした）。")
+                else:
+                    st.info(f"同じ行がもうあるので、足す固定費はありません（{dup}件）。")
+
+        st.markdown(f"**{label}に入力済みの内容**")
+        income_total = existing.loc[existing[COL_KIND] == KIND_INCOME, COL_AMOUNT].sum()
+        expense_total = existing.loc[existing[COL_KIND] == KIND_EXPENSE, COL_AMOUNT].sum()
+        st.caption(f"収入 {income_total:,}円 ／ 支出 {expense_total:,}円 ／ 収支 {income_total - expense_total:+,}円")
+        show_kakeibo_table(existing)
+
+# =====================================================================
+# 固定費の登録（家計簿とは別のCSVで保存する）
+# =====================================================================
+with tab_fixed:
+    st.caption(
+        "家賃・スマホ代・サブスク・仕送りなど、毎月決まった金額を登録しておくと、"
+        "まだ入力していない月の表に最初から入ります。固定費は家計簿とは別のCSVでダウンロードします。"
+    )
+    with st.form(f"fixed_form_{version}"):
+        fixed_editor = st.data_editor(
+            fixed.assign(**{COL_AMOUNT: pd.array(fixed[COL_AMOUNT].to_numpy(), dtype="Int64")}),
+            key=f"fixed_editor_{version}",
+            num_rows="dynamic",
+            hide_index=True,
+            column_config={
+                COL_KIND: st.column_config.SelectboxColumn("区分", options=KINDS),
+                **editor_config(INCOME_CATEGORIES + CPI_CATEGORIES),
+            },
+        )
+        st.caption("支出の費目は10大費目から選んでください（収入の費目を選んだ支出の行は保存しません）。")
+        fixed_submitted = st.form_submit_button("固定費を保存", type="primary")
+
+    if fixed_submitted:
+        new_fixed, skipped = clean_fixed_costs(fixed_editor)
+        set_fixed_costs(new_fixed)
+        reset_editors()
+        text = f"固定費を{len(new_fixed)}件保存しました。"
+        if skipped:
+            text += skipped_text(skipped)
+        set_message(text + "閉じる前に固定費のCSVもダウンロードしてください。")
+        st.rerun()
+
+    st.download_button(
+        "固定費をCSVでダウンロード",
+        data=fixed_costs_to_csv_bytes(fixed),
+        file_name=f"fixed_costs_{pd.Timestamp.today():%Y%m%d}.csv",
+        mime="text/csv",
+        on_click=mark_fixed_downloaded,
+        disabled=fixed.empty,
+        key=KEY_DOWNLOAD_FIXED,
+    )
+
+    fixed_file = st.file_uploader("固定費のCSVを読み込む（今の固定費と置きかえます）", type=["csv"],
+                                  key=f"{KEY_UPLOAD_FIXED}_{version}")
+    if fixed_file is not None:
+        try:
+            fixed_result = read_fixed_costs_csv(fixed_file)
+        except ValueError as e:
+            st.error(str(e))
+        else:
+            if fixed_result.skipped:
+                st.warning(skipped_text(fixed_result.skipped))
+            st.write(f"固定費 {len(fixed_result.df)}件")
+            # 画面が動き直すたびに読み込まないように、ボタンを押したときだけ反映する
+            if st.button("この固定費を読み込む", key=KEY_LOAD_FIXED, disabled=fixed_result.df.empty):
+                set_fixed_costs(fixed_result.df, unsaved=False)
+                reset_editors()
+                set_message(f"固定費を{len(fixed_result.df)}件読み込みました。")
+                st.rerun()
+
+# =====================================================================
+# CSVで保存（ダウンロード）・読み込み（アップロード）
+# =====================================================================
+with tab_csv:
+    st.markdown("**ダウンロード（自分のPCに保存）**")
+    no_user_data = user_df is None or user_df.empty
+    if no_user_data:
+        st.caption("自分のデータはまだありません。入力するか、前にダウンロードしたCSVを読み込んでください。")
+    else:
+        user_months = months_in(user_df)
+        st.caption(
+            f"自分のデータ：{len(user_df)}件（{month_label(user_months[0])}〜{month_label(user_months[-1])}）。"
+            "データはサーバーに保存されないので、閉じる前にダウンロードしてください。"
+        )
+    st.download_button(
+        "家計簿をCSVでダウンロード",
+        data=b"" if no_user_data else to_csv_bytes(user_df),
+        file_name=f"kakeibo_{pd.Timestamp.today():%Y%m%d}.csv",
+        mime="text/csv",
+        on_click=mark_downloaded,
+        disabled=no_user_data,
+        type="primary",
+        key=KEY_DOWNLOAD_KAKEIBO,
+    )
+
+    st.markdown("**読み込み（前にダウンロードしたCSV）**")
+    uploaded = st.file_uploader(
+        "家計簿のCSVを選ぶ（日付・区分・費目・金額・メモの列。UTF-8 か Shift_JIS）",
+        type=["csv"],
+        key=f"{KEY_UPLOAD_KAKEIBO}_{version}",
+    )
+    if uploaded is not None:
+        try:
+            result = read_kakeibo_csv(uploaded)
+        except ValueError as e:
+            st.error(str(e))
+        else:
+            if result.skipped:
+                st.warning(skipped_text(result.skipped))
+            if result.df.empty:
+                st.error("読み込める行がありません。")
+            else:
+                new_months = months_in(result.df)
+                st.write(
+                    f"{len(result.df)}件（{month_label(new_months[0])}〜{month_label(new_months[-1])}、"
+                    f"{len(new_months)}か月分）"
+                )
+                upload_mode = MERGE_APPEND
+                overlap = sorted(set(new_months) & set(months_in(user_df)))
+                if overlap:
+                    st.warning(
+                        f"自分のデータにもうある月が{len(overlap)}か月あります"
+                        f"（{'、'.join(month_label(m) for m in overlap[:6])}{' など' if len(overlap) > 6 else ''}）。"
+                        "読み込みのしかたを選んでください。"
+                    )
+                    upload_mode = st.radio("同じ月のデータの扱い", MERGE_MODES, index=1, horizontal=True,
+                                           help=MODE_HELP, key=KEY_UPLOAD_MODE)
+                # 画面が動き直すたびに同じファイルを何度も読み込まないように、ボタンを押したときだけ反映する
+                if st.button("読み込む", key=KEY_LOAD_KAKEIBO, type="primary"):
+                    reset_editors()   # ファイルの選択欄と入力の表を新しくする
+                    if no_user_data:
+                        # 手元のファイルと同じ内容なので、未ダウンロードの印は付けない
+                        set_user_kakeibo(result.df, unsaved=False)
+                        finish(f"{len(result.df)}件を読み込みました。")
+                    else:
+                        set_user_kakeibo(merge_kakeibo(user_df, result.df, upload_mode))
+                        finish(f"{len(result.df)}件を読み込みました（{upload_mode}）。")
+
+    # TODO（Cの明細CSVの取り込みができたらつなぐ）：銀行・カードの明細CSVの取り込み（src/statement_import.py）
