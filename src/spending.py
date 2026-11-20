@@ -20,4 +20,96 @@
 - 他人のノートブックのコードはコピーしない（移すのはそのノートブックの担当者）
 """
 
-# TODO（担当：メンバーB）：ここに関数を作る
+# TODO（担当：堀江凌叶）：ここに関数を作る
+
+import pandas as pd
+
+from src.constants import (
+    COL_DATE,
+    COL_KIND,
+    COL_CATEGORY,
+    COL_AMOUNT,
+    KIND_INCOME,
+    KIND_EXPENSE,
+)
+
+
+def monthly_summary(df):
+    """月別の収入・支出・収支、前月比・前年同月比を計算する。"""
+    if df.empty:
+        return pd.DataFrame(
+            columns=[
+                KIND_INCOME, KIND_EXPENSE, "収支",
+                "支出の前月比(%)", "支出の前年同月比(%)",
+            ]
+        )
+
+    data = df.copy()
+    data[COL_DATE] = pd.to_datetime(data[COL_DATE])
+
+    month = data[COL_DATE].dt.to_period("M")
+
+    table = data.pivot_table(
+        index=month,
+        columns=COL_KIND,
+        values=COL_AMOUNT,
+        aggfunc="sum",
+        fill_value=0,
+    )
+
+    table = table.reindex(
+        columns=[KIND_INCOME, KIND_EXPENSE],
+        fill_value=0,
+    )
+
+    # 記録がない月も0円として補う
+    months = pd.period_range(
+        table.index.min(), table.index.max(), freq="M"
+    )
+    table = table.reindex(months, fill_value=0)
+
+    table["収支"] = table[KIND_INCOME] - table[KIND_EXPENSE]
+
+    # 前月比・前年同月比を計算する
+    previous = table[KIND_EXPENSE].shift(1).replace(0, float("nan"))
+    previous_year = table[KIND_EXPENSE].shift(12).replace(0, float("nan"))
+
+    table["支出の前月比(%)"] = (
+        table[KIND_EXPENSE] / previous - 1
+    ) * 100
+
+    table["支出の前年同月比(%)"] = (
+        table[KIND_EXPENSE] / previous_year - 1
+    ) * 100
+
+    table.index = table.index.astype(str)
+    table.index.name = "月"
+    table.columns.name = None
+
+    return table
+
+
+def category_share(df):
+    """費目別の支出合計・割合・月平均を計算する。"""
+    if df.empty:
+        return pd.DataFrame(columns=["支出の合計", "割合", "月平均"])
+
+    data = df.copy()
+    data[COL_DATE] = pd.to_datetime(data[COL_DATE])
+
+    expense = data[data[COL_KIND] == KIND_EXPENSE]
+
+    total = (
+        expense.groupby(COL_CATEGORY)[COL_AMOUNT]
+        .sum()
+        .sort_values(ascending=False)
+    )
+
+    n_months = data[COL_DATE].dt.to_period("M").nunique()
+    expense_total = total.sum()
+
+    return pd.DataFrame({
+        "支出の合計": total,
+        "割合": total / expense_total if expense_total else 0.0,
+        "月平均": total / n_months if n_months else 0.0,
+    })
