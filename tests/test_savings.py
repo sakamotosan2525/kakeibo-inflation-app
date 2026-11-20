@@ -130,6 +130,7 @@ def test_build_and_summarize_simulation():
     assert s["principal"] == 1_200_000
     assert s["saving"] == pytest.approx(1_200_000)
     assert s["saving_real"] == pytest.approx(1_200_000 / 1.02 ** 10)
+    assert s["saving_diff"] == pytest.approx(0)   # 金利0%なら金額は元本と同じ
     assert s["saving_real_diff"] < 0   # 金利0%・物価上昇2%なら実質の価値は元本を下回る
     assert s["invest_real_diff"] == pytest.approx(s["invest_real"] - s["principal"])
 
@@ -235,6 +236,14 @@ def test_page_normal(tmp_path, monkeypatch, clear_cache):
     assert at.title[0].value == "貯金・投資の試算"
     assert len(at.metric) == 5
     assert at.metric[0].value == "2,400,000円"   # 初期値：1万円 × 12か月 × 20年
+    # 元本以外の4つには元本との差（delta）が出る。貯金の実質の価値は元本を下回る（金利0.5% < 物価上昇2%）
+    assert at.metric[0].delta in (None, "")
+    assert all(m.delta for m in at.metric[1:])
+    assert at.metric[2].delta.startswith("-")
+    # 実質の価値が元本を下回るか上回るかを色付きのバッジ（st.badge は markdown として出る）で示す
+    badges = [m.value for m in at.markdown if "-badge[" in m.value]
+    assert any(b.startswith(":red-badge[") and "目減り" in b for b in badges)
+    assert any(b.startswith(":green-badge[") and "増える" in b for b in badges)
     assert not at.error and not at.warning
     assert at.radio[0].options[0].startswith("全期間（")
     captions = " ".join(c.value for c in at.caption)

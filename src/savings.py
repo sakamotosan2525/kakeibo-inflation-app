@@ -404,6 +404,7 @@ def summarize_simulation(sim: pd.DataFrame, scenario: str) -> dict:
     Returns:
         principal（元本）、saving・invest（貯金・投資の金額）、
         saving_real・invest_real（実質の価値）、
+        saving_diff・invest_diff（金額 − 元本）、
         saving_real_diff・invest_real_diff（実質の価値 − 元本。マイナスなら元本を下回る）
         の dict（円、float）
     """
@@ -417,7 +418,10 @@ def summarize_simulation(sim: pd.DataFrame, scenario: str) -> dict:
         "invest": float(last["投資_名目"]),
         "saving_real": saving_real,
         "invest_real": invest_real,
-        # 元本との差 = 実質の価値 − 元本
+        # 元本との差 = 金額 − 元本（利息・運用でいくら増えたか）
+        "saving_diff": float(last["貯金_名目"]) - principal,
+        "invest_diff": float(last["投資_名目"]) - principal,
+        # 元本との差 = 実質の価値 − 元本（物価上昇を考えると、いくら増えたか・減ったか）
         "saving_real_diff": saving_real - principal,
         "invest_real_diff": invest_real - principal,
     }

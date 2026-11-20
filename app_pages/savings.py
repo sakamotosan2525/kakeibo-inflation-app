@@ -141,22 +141,37 @@ result = sv.summarize_simulation(sim, scenario)
 st.subheader(f"{years}年後の結果（試算）")
 st.caption(
     f"実質の価値＝今の物価で見たときの価値（物価上昇{scenario}：年{inflation_rate:.0%}）。"
-    "下の小さな数字は元本との差です。"
+    "矢印の数字は元本との差で、増えていれば緑、元本を下回れば赤で示します。"
 )
+
+
+def show_metric(container, label: str, value: float, diff: float | None = None) -> None:
+    """金額の st.metric を枠付きで出す。diff があれば元本との差を色付きの矢印で出す（プラス緑・マイナス赤）。"""
+    container.metric(
+        label,
+        f"{value:,.0f}円",
+        delta=None if diff is None else f"{diff:+,.0f}円",
+        delta_description=None if diff is None else "元本との差",
+        border=True,
+    )
+
+
+def show_real_value_badge(container, diff: float) -> None:
+    """実質の価値が元本を上回るか下回るかを、色付きのバッジで示す。"""
+    if diff >= 0:
+        container.badge("物価上昇を考えても元本より増える", icon=":material/trending_up:", color="green")
+    else:
+        container.badge("物価上昇で元本より目減りする", icon=":material/trending_down:", color="red")
+
+
 c1, c2, c3 = st.columns(3)
-c1.metric("元本（積立額の累計）", f"{result['principal']:,.0f}円")
-c2.metric(f"貯金の金額（年{deposit_rate:.2%}）", f"{result['saving']:,.0f}円")
-c2.metric(
-    "貯金の実質の価値",
-    f"{result['saving_real']:,.0f}円",
-    delta=f"{result['saving_real_diff']:+,.0f}円",
-)
-c3.metric(f"投資の金額（年{invest_rate:.1%}）", f"{result['invest']:,.0f}円")
-c3.metric(
-    "投資の実質の価値",
-    f"{result['invest_real']:,.0f}円",
-    delta=f"{result['invest_real_diff']:+,.0f}円",
-)
+show_metric(c1, "元本（積立額の累計）", result["principal"])
+show_metric(c2, f"貯金の金額（年{deposit_rate:.2%}）", result["saving"], result["saving_diff"])
+show_metric(c2, "貯金の実質の価値", result["saving_real"], result["saving_real_diff"])
+show_real_value_badge(c2, result["saving_real_diff"])
+show_metric(c3, f"投資の金額（年{invest_rate:.1%}）", result["invest"], result["invest_diff"])
+show_metric(c3, "投資の実質の価値", result["invest_real"], result["invest_real_diff"])
+show_real_value_badge(c3, result["invest_real_diff"])
 
 fig = sv.plot_simulation(sim, scenario, inflation_rate, years, monthly_amount, deposit_rate, invest_rate)
 st.pyplot(fig)

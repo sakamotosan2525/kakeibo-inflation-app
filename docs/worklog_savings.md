@@ -9,7 +9,7 @@
 | ファイル | 内容 |
 |---|---|
 | `src/savings.py` | ノートブック02から移した関数。取得：`load_price_data`（保存済みのCSVを30日使い、過ぎたら取り直す。取れなければ古いCSV。状態を戻り値で返す）、`load_market_data`（`@st.cache_data`、ACWI とドル円を円換算の月次データにする）。計算：`to_monthly_jpy`、`calc_cagr`、`cagr_table`、`monthly_rate`、`simulate_savings`、`to_real_value`、`build_simulation`、`backtest_dca`、`below_principal_periods`。新しく作った関数：`invest_rate_options`、`resolve_invest_rate`、`summarize_simulation`（ホームでも使う）、`summarize_backtest`。グラフ：`plot_simulation`、`plot_backtest`（Figure を返すだけ） |
-| `app_pages/savings.py` | 入力（積立額・期間・預金金利・投資の年率・物価上昇率のパターン）、結果の st.metric（実質の価値は元本との差を delta で表示）、推移のグラフ、折りたたみ2つ（年率の内訳、過去の実際の値動きで積み立てた場合）、注意書き・試算の前提・出典 |
+| `app_pages/savings.py` | 入力（積立額・期間・預金金利・投資の年率・物価上昇率のパターン）、結果の st.metric（枠付き。貯金・投資の金額と実質の価値に元本との差を delta で表示し、プラスは緑・マイナスは赤。実質の価値の下に「元本より増える／目減りする」の色付きバッジ）、推移のグラフ、折りたたみ2つ（年率の内訳、過去の実際の値動きで積み立てた場合）、注意書き・試算の前提・出典 |
 | `src/state.py` | 試算の条件6つの保存用キーとウィジェット用キー、`bind_widget`（サイドバーと同じ方式を画面の入力欄でも1行で使えるようにした）、`get_savings_conditions`（ホームから読む用） |
 | `src/constants.py` | 物価上昇率のパターン `INFLATION_PATTERNS`（低め1%・ふつう2%・高め3%、B の `src/cpi.py` ができるまでの仮の値）、`INFLATION_PATTERN_DEFAULT` |
 | `CLAUDE.md` | 「データの前提」に、物価上昇率の仮の値の場所を足した |
@@ -28,6 +28,8 @@
 - 取得のし直し：`data/cache/` に保存してあったCSVは 2026-10-16 のもの（30日を過ぎていた）なので、最初に開いたときに取り直して保存し直した。`data/cache/` の名前を一時的に変えて動かすと、フォルダを作って取得・保存した（2026-11-19 までのデータ）。確かめたあと元に戻した
 - グラフを画像にして見た目を確認（日本語が出る、実線＝金額・破線＝実質の価値・点線＝元本、元本割れの時期が赤）
 - 例外対応はテストで確認：取得できず古いCSVを使うと st.warning（「2026年10月 時点」）、どちらもないと st.error と手入力の欄だけになり、試算は出る。折りたたみは st.info
+
+- レビューの指摘（投資のプラス・マイナスの数字を目立たせる）に合わせ、金額の metric にも元本との差を付け、色付きのバッジを足した
 
 ## つまずいたこと
 - **画面の入力欄でも値が消えないようにする**：サイドバーと同じく保存用とウィジェット用のキーを分けたが、入力欄が6つあるので、毎回「保存した値をウィジェットへ戻す・on_change を付ける」を書くと長くなる。`bind_widget(保存用のキー, ウィジェット用のキー)` が `key`・`on_change`・`args` を返すようにし、`**bind_widget(...)` で渡すようにした。radio の選択肢が減ったとき（データが短い・取れない）に保存した値が選択肢にないとエラーになるので、そのときは最初の選択肢に戻す
