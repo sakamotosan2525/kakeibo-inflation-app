@@ -102,4 +102,4 @@ def test_sidebar_choice_kept_after_page_switch():
     assert not at.exception
     assert at.session_state[KEY_DATA_CHOICE] == DATA_WORKER
     assert at.session_state[KEY_TARGET_MONTH] == "2025-04"
-    assert at.subheader[0].value == "2025-04 の明細"
+    assert at.expander[0].label.startswith("2025-04 の明細")
