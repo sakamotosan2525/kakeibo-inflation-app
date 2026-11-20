@@ -286,6 +286,53 @@ def test_page_without_data_uses_manual_rate(tmp_path, monkeypatch, clear_cache):
     assert len(at.info) == 2
 
 
+def retry_buttons(at: AppTest) -> list:
+    """画面にある「もう一度取得する」ボタンを返す。"""
+    return [b for b in at.button if b.label == "もう一度取得する"]
+
+
+def test_retry_button_refetches_after_failure(tmp_path, monkeypatch, clear_cache):
+    """取得に失敗したら st.error とボタンが出て、取得できるようにしてから押すと取り直して年率の選択肢が出る。"""
+    monkeypatch.setattr(sv, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(sv, "_fetch_from_yahoo", failing_fetch)
+    at = open_savings_page()
+    assert not at.exception
+    assert "もう一度取得する" in at.error[0].value
+    assert len(retry_buttons(at)) == 1
+    assert len(at.radio) == 0
+
+    # 取得できる状態に差し替える。ボタンを押さないと、覚えた失敗の結果がそのまま使われる
+    monkeypatch.setattr(sv, "_fetch_from_yahoo", fake_fetch)
+    at.run()
+    assert len(at.error) == 1 and len(at.radio) == 0
+
+    retry_buttons(at)[0].click().run()
+    assert not at.exception
+    assert not at.error and not at.warning
+    assert at.radio[0].options[0].startswith("全期間（")
+    assert len(retry_buttons(at)) == 0
+
+
+def test_retry_button_shown_with_stale_data(tmp_path, monkeypatch, clear_cache):
+    """古い保存済みのデータを使うとき（st.warning）も、ボタンが出る。"""
+    monkeypatch.setattr(sv, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(sv, "_fetch_from_yahoo", failing_fetch)
+    write_cache(tmp_path, "ACWI", age_days=40)
+    write_cache(tmp_path, "JPY=X", age_days=40)
+    at = open_savings_page()
+    assert len(at.warning) == 1
+    assert len(retry_buttons(at)) == 1
+
+
+def test_no_retry_button_when_data_available(tmp_path, monkeypatch, clear_cache):
+    """データが取れているときは、ボタンを出さない。"""
+    monkeypatch.setattr(sv, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(sv, "_fetch_from_yahoo", fake_fetch)
+    at = open_savings_page()
+    assert not at.exception
+    assert len(retry_buttons(at)) == 0
+
+
 def test_inputs_kept_after_page_switch(tmp_path, monkeypatch, clear_cache):
     """入力を変えて別の画面に移り、戻っても値が残っていて、結果にも反映される。"""
     monkeypatch.setattr(sv, "CACHE_DIR", tmp_path)
