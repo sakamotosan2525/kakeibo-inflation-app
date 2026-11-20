@@ -1,0 +1,300 @@
+"""貯金・投資の試算（src/savings.py と app_pages/savings.py）のテスト（担当：メンバーA）。
+
+実行：プロジェクトのルートで  pytest
+
+- 計算の関数：答えが分かる簡単な値で確かめる
+- データの取得：yfinance の部分（_fetch_from_yahoo）を monkeypatch で差し替え、ネットにつながずに
+  「保存済みを使う／取り直す／古いのを使う／どちらもない」を確かめる
+- 画面（AppTest）：AppTest は同じプロセスで画面を動かすので、monkeypatch の差し替えが画面にも効く。
+  load_market_data は @st.cache_data で結果を覚えているので、前のテストの結果が残らないように
+  テストの前後で st.cache_data.clear() を呼ぶ
+"""
+
+import os
+import time
+
+import numpy as np
+import pandas as pd
+import pytest
+import streamlit as st
+from streamlit.testing.v1 import AppTest
+
+from src import savings as sv
+from src.constants import ROOT_DIR
+from src.state import (
+    KEY_SAV_INFLATION,
+    KEY_SAV_MONTHLY,
+    KEY_SAV_YEARS,
+    WIDGET_SAV_INFLATION,
+    WIDGET_SAV_MANUAL_PCT,
+    WIDGET_SAV_MONTHLY,
+    WIDGET_SAV_YEARS,
+)
+
+MAIN_PATH = ROOT_DIR / "main.py"
+SAVINGS_PAGE = "app_pages/savings.py"
+
+
+# ---------------------------------------------------------------------
+# テスト用のデータ
+# ---------------------------------------------------------------------
+
+def make_daily(years: int = 12, start_price: float = 100.0, annual_growth: float = 0.05) -> pd.DataFrame:
+    """load_price_data と同じ形の、偽の日次データを作る（平日だけ、毎日少しずつ上がる）。"""
+    index = pd.bdate_range(end="2026-10-30", periods=years * 260, name="date")
+    t = np.arange(len(index)) / 260                    # 経過年数
+    price = start_price * (1 + annual_growth) ** t     # 価格 = 最初の価格 × (1 + 年率)^経過年数
+    return pd.DataFrame({"close_price": price, "close_total": price, "dividend": 0.0}, index=index)
+
+
+def fake_fetch(ticker: str, years: int) -> pd.DataFrame:
+    """_fetch_from_yahoo の代わり（通信せずに偽のデータを返す。ドル円は150円で一定）。"""
+    if ticker == sv.FX_TICKER:
+        df = make_daily(annual_growth=0.0, start_price=150.0)
+        return df
+    return make_daily()
+
+
+def failing_fetch(ticker: str, years: int) -> pd.DataFrame:
+    """_fetch_from_yahoo の代わり（いつも取得に失敗する）。"""
+    raise ConnectionError("テスト：取得できない")
+
+
+# ---------------------------------------------------------------------
+# 計算の関数
+# ---------------------------------------------------------------------
+
+def test_zero_rate_balance_equals_principal():
+    """年率0%なら、残高は元本（積立額 × 月数）と同じ。"""
+    sim = sv.simulate_savings(10_000, 0.0, 3)
+    assert len(sim) == 36
+    assert sim["principal"].iloc[-1] == 360_000
+    assert np.allclose(sim["balance"], sim["principal"])
+
+
+def test_monthly_rate_compounds_to_annual_rate():
+    """月利を12回複利にすると年率に戻る：(1 + 月利)^12 − 1 = 年率。"""
+    for annual in [0.005, 0.05, -0.05]:
+        r = sv.monthly_rate(annual)
+        assert (1 + r) ** 12 - 1 == pytest.approx(annual)
+
+
+def test_simulate_savings_first_month():
+    """1か月目の残高 = 積立額 × (1 + 月利)（月初に積み立てて1か月分の利息が付く）。"""
+    sim = sv.simulate_savings(10_000, 0.12, 1)
+    assert sim["balance"].iloc[0] == pytest.approx(10_000 * (1 + sv.monthly_rate(0.12)))
+
+
+def test_to_real_value():
+    """実質 = 名目 ÷ (1 + 物価上昇率)^経過年数。物価上昇率0%なら名目のまま。"""
+    assert sv.to_real_value(1_000_000, 10, 0.0) == pytest.approx(1_000_000)
+    assert sv.to_real_value(1_000_000, 10, 0.02) == pytest.approx(1_000_000 / 1.02 ** 10)
+    assert sv.to_real_value(1_000_000, 1, -0.05) == pytest.approx(1_000_000 / 0.95)
+
+
+def test_calc_cagr_doubling_in_one_year():
+    """1年でちょうど2倍になる系列の年率は100%。"""
+    series = pd.Series([100.0, 200.0], index=pd.to_datetime(["2021-01-01", "2022-01-01"]))
+    # calc_cagr は1年を365.25日として数えるので、365日だとほんの少し（0.1%ほど）ずれる
+    assert sv.calc_cagr(series) == pytest.approx(1.0, abs=0.01)
+
+
+def test_backtest_constant_price_value_equals_principal():
+    """値段がずっと同じなら、評価額は元本と同じで、元本割れもしない。"""
+    prices = pd.Series(1_000.0, index=pd.date_range("2020-01-31", periods=24, freq="ME"))
+    bt = sv.backtest_dca(prices, 10_000)
+    assert len(bt) == 23   # 最初の月は「前の月末の価格」がないので買わない
+    assert np.allclose(bt["value"], bt["principal"])
+    assert not bt["below_principal"].any()
+    summary = sv.summarize_backtest(bt)
+    assert summary["below_months"] == 0
+    assert summary["multiple"] == pytest.approx(1.0)
+
+
+def test_below_principal_periods():
+    """元本割れが続いた期間をまとめて返す。"""
+    prices = pd.Series([100, 100, 50, 50, 200, 50], index=pd.date_range("2020-01-31", periods=6, freq="ME"),
+                       dtype=float)
+    bt = sv.backtest_dca(prices, 1_000)
+    periods = sv.below_principal_periods(bt)
+    assert [(s.strftime("%Y-%m"), e.strftime("%Y-%m")) for s, e in periods] == [
+        ("2020-03", "2020-04"),
+        ("2020-06", "2020-06"),
+    ]
+
+
+def test_build_and_summarize_simulation():
+    """まとめの関数は、最後の月の元本・金額・実質の価値と、元本との差を返す。"""
+    sim = sv.build_simulation(10_000, 0.0, 0.0, 10, {"ふつう": 0.02})
+    s = sv.summarize_simulation(sim, "ふつう")
+    assert s["principal"] == 1_200_000
+    assert s["saving"] == pytest.approx(1_200_000)
+    assert s["saving_real"] == pytest.approx(1_200_000 / 1.02 ** 10)
+    assert s["saving_real_diff"] < 0   # 金利0%・物価上昇2%なら実質の価値は元本を下回る
+    assert s["invest_real_diff"] == pytest.approx(s["invest_real"] - s["principal"])
+
+
+def test_invest_rate_options_and_resolve():
+    """年率の選択肢は配当込み・円換算。データが足りない期間は入らず、そのときは手入力の値を使う。"""
+    monthly = sv.to_monthly_jpy(make_daily(years=7), make_daily(years=7, annual_growth=0.0), "USD")
+    table = sv.cagr_table(monthly)
+    options = sv.invest_rate_options(table)
+    assert list(options) == [sv.RATE_FULL, sv.RATE_5Y]   # 7年分なので直近10年はない
+    assert options[sv.RATE_FULL]["rate"] == pytest.approx(0.05, abs=0.005)
+    assert sv.resolve_invest_rate(sv.RATE_FULL, 0.03, options) == options[sv.RATE_FULL]["rate"]
+    assert sv.resolve_invest_rate(sv.RATE_10Y, 0.03, options) == 0.03
+    assert sv.resolve_invest_rate(sv.RATE_MANUAL, 0.03, options) == 0.03
+    assert sv.resolve_invest_rate(sv.RATE_FULL, 0.03, {}) == 0.03
+
+
+# ---------------------------------------------------------------------
+# データの取得（load_price_data）
+# ---------------------------------------------------------------------
+
+def write_cache(cache_dir, ticker: str, age_days: float) -> None:
+    """保存済みのCSVを作り、更新日時を age_days 日前にする。"""
+    path = sv.cache_path(ticker, cache_dir=cache_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    make_daily(years=3).to_csv(path)
+    old = time.time() - age_days * 24 * 60 * 60
+    os.utime(path, (old, old))
+
+
+def test_load_uses_fresh_cache(tmp_path, monkeypatch):
+    """30日以内の保存済みデータがあれば、取得せずにそれを使う。"""
+    monkeypatch.setattr(sv, "_fetch_from_yahoo", failing_fetch)
+    write_cache(tmp_path, "ACWI", age_days=1)
+    result = sv.load_price_data("ACWI", cache_dir=tmp_path)
+    assert result.status == sv.STATUS_CACHED
+    assert len(result.df) == 3 * 260
+
+
+def test_load_refetches_old_cache(tmp_path, monkeypatch):
+    """30日を過ぎていたら取り直して保存し直す。"""
+    monkeypatch.setattr(sv, "_fetch_from_yahoo", fake_fetch)
+    write_cache(tmp_path, "ACWI", age_days=40)
+    result = sv.load_price_data("ACWI", cache_dir=tmp_path)
+    assert result.status == sv.STATUS_FETCHED
+    assert len(result.df) == 12 * 260
+    saved = pd.read_csv(sv.cache_path("ACWI", cache_dir=tmp_path), index_col="date", parse_dates=True)
+    assert len(saved) == 12 * 260
+
+
+def test_load_uses_stale_cache_when_fetch_fails(tmp_path, monkeypatch):
+    """取り直せなければ、古い保存済みのデータを使う。"""
+    monkeypatch.setattr(sv, "_fetch_from_yahoo", failing_fetch)
+    write_cache(tmp_path, "ACWI", age_days=40)
+    result = sv.load_price_data("ACWI", cache_dir=tmp_path)
+    assert result.status == sv.STATUS_STALE
+    assert result.df is not None
+
+
+def test_load_none_when_no_cache_and_fetch_fails(tmp_path, monkeypatch):
+    """保存済みのデータもなく取得もできなければ、None を返す（例外にしない）。"""
+    monkeypatch.setattr(sv, "_fetch_from_yahoo", failing_fetch)
+    result = sv.load_price_data("ACWI", cache_dir=tmp_path)
+    assert result.status == sv.STATUS_NONE
+    assert result.df is None
+
+
+def test_load_creates_cache_dir(tmp_path, monkeypatch):
+    """保存するフォルダがなければ作る。"""
+    monkeypatch.setattr(sv, "_fetch_from_yahoo", fake_fetch)
+    cache_dir = tmp_path / "new_cache"
+    result = sv.load_price_data("JPY=X", cache_dir=cache_dir)
+    assert result.status == sv.STATUS_FETCHED
+    assert (cache_dir / "JPY_X_20y.csv").exists()
+
+
+# ---------------------------------------------------------------------
+# 画面（AppTest）
+# ---------------------------------------------------------------------
+
+@pytest.fixture
+def clear_cache():
+    """テストの前後で st.cache_data を空にする（ほかのテストの結果を使わない・残さない）。"""
+    st.cache_data.clear()
+    yield
+    st.cache_data.clear()
+
+
+def open_savings_page() -> AppTest:
+    """main.py を動かし、貯金・投資の試算の画面を開いた AppTest を返す。"""
+    at = AppTest.from_file(str(MAIN_PATH), default_timeout=60)
+    at.run()
+    at.switch_page(SAVINGS_PAGE).run()
+    return at
+
+
+def test_page_normal(tmp_path, monkeypatch, clear_cache):
+    """データを取得できるとき：例外が出ず、metric とグラフと注意書きが出る。"""
+    monkeypatch.setattr(sv, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(sv, "_fetch_from_yahoo", fake_fetch)
+    at = open_savings_page()
+    assert not at.exception
+    assert at.title[0].value == "貯金・投資の試算"
+    assert len(at.metric) == 5
+    assert at.metric[0].value == "2,400,000円"   # 初期値：1万円 × 12か月 × 20年
+    assert not at.error and not at.warning
+    assert at.radio[0].options[0].startswith("全期間（")
+    captions = " ".join(c.value for c in at.caption)
+    assert "投資の結果は保証されず" in captions
+    assert "出典：Yahoo! Finance" in captions
+
+
+def test_page_stale_cache_shows_warning(tmp_path, monkeypatch, clear_cache):
+    """取得できず古い保存済みのデータを使うとき：st.warning で何年何月時点かを出す。"""
+    monkeypatch.setattr(sv, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(sv, "_fetch_from_yahoo", failing_fetch)
+    write_cache(tmp_path, "ACWI", age_days=40)
+    write_cache(tmp_path, "JPY=X", age_days=40)
+    at = open_savings_page()
+    assert not at.exception
+    assert "2026年10月 時点" in at.warning[0].value
+    assert len(at.metric) == 5
+
+
+def test_page_without_data_uses_manual_rate(tmp_path, monkeypatch, clear_cache):
+    """取得できず保存済みもないとき：st.error と手入力の欄が出て、試算は表示される。"""
+    monkeypatch.setattr(sv, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(sv, "_fetch_from_yahoo", failing_fetch)
+    at = open_savings_page()
+    assert not at.exception
+    assert "値動きのデータを取得できず" in at.error[0].value
+    assert len(at.radio) == 0
+    assert at.number_input(key=WIDGET_SAV_MANUAL_PCT).value == sv.DEFAULT_MANUAL_RATE_PCT
+    assert len(at.metric) == 5
+    assert "投資の金額（年5.0%）" in [m.label for m in at.metric]
+    # 折りたたみの中は「表示できません」の案内
+    assert all("表示できません" in i.value for i in at.info)
+    assert len(at.info) == 2
+
+
+def test_inputs_kept_after_page_switch(tmp_path, monkeypatch, clear_cache):
+    """入力を変えて別の画面に移り、戻っても値が残っていて、結果にも反映される。"""
+    monkeypatch.setattr(sv, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(sv, "_fetch_from_yahoo", fake_fetch)
+    at = open_savings_page()
+    at.number_input(key=WIDGET_SAV_MONTHLY).set_value(30_000).run()
+    at.slider(key=WIDGET_SAV_YEARS).set_value(10).run()
+    at.segmented_control(key=WIDGET_SAV_INFLATION).set_value("高め").run()
+    at.switch_page("app_pages/guide.py").run()
+    at.switch_page(SAVINGS_PAGE).run()
+    assert not at.exception
+    assert at.session_state[KEY_SAV_MONTHLY] == 30_000
+    assert at.session_state[KEY_SAV_YEARS] == 10
+    assert at.session_state[KEY_SAV_INFLATION] == "高め"
+    assert at.number_input(key=WIDGET_SAV_MONTHLY).value == 30_000
+    assert at.slider(key=WIDGET_SAV_YEARS).value == 10
+    assert at.metric[0].value == "3,600,000円"   # 3万円 × 12か月 × 10年
+
+
+def test_manual_rate_input_appears_when_selected(tmp_path, monkeypatch, clear_cache):
+    """投資の年率で「自分で入力」を選んだときだけ、手入力の欄が出る。"""
+    monkeypatch.setattr(sv, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(sv, "_fetch_from_yahoo", fake_fetch)
+    at = open_savings_page()
+    assert len(at.number_input) == 2   # 積立額と預金金利だけ
+    at.radio[0].set_value(sv.RATE_MANUAL).run()
+    assert not at.exception
+    assert at.number_input(key=WIDGET_SAV_MANUAL_PCT).value == sv.DEFAULT_MANUAL_RATE_PCT

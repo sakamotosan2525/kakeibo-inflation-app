@@ -57,6 +57,16 @@ SAMPLE_FILES = {
 # UTF-8（BOM付き）。Excelで開いても文字化けしない。
 CSV_ENCODING = "utf-8-sig"
 
+# ---- 物価上昇率のパターン（年率） ----
+# B の src/cpi.py ができるまでの仮の値。CPIを取得できないときの予備にも使う。
+# 将来の数字は予測ではなく、この前提を置いた試算として示す。
+INFLATION_PATTERNS = {
+    "低め": 0.01,
+    "ふつう": 0.02,
+    "高め": 0.03,
+}
+INFLATION_PATTERN_DEFAULT = "ふつう"
+
 # ---- 注意書き ----
 DISCLAIMER_FORECAST = "将来の数字は予測ではなく、前提を置いた試算です。"
 DISCLAIMER_INVEST = "投資の結果は保証されず、投資の助言でもありません。"
