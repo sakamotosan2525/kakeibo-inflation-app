@@ -60,8 +60,14 @@ if market["status"] == sv.STATUS_STALE:
 elif market["status"] == sv.STATUS_NONE:
     st.error(
         "値動きのデータを取得できず、保存済みのデータもありません。"
-        "投資の年率は「自分で入力」で試算します（時間をおいて開き直すと取得できることがあります）。"
+        "投資の年率は「自分で入力」で試算します（下の「もう一度取得する」ボタンで取り直せます）。"
     )
+if market["status"] in (sv.STATUS_STALE, sv.STATUS_NONE):
+    # load_market_data は取得に失敗した結果も1日覚えてしまうので、
+    # 覚えた結果を消してから画面を動かし直し、取得をやり直す
+    if st.button("もう一度取得する", key="sav_retry_market", icon=":material/refresh:"):
+        sv.load_market_data.clear()
+        st.rerun()
 
 # 選べる投資の年率（配当込み・円換算）。データがなければ空
 if monthly is not None:

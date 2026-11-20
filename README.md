@@ -276,7 +276,7 @@ git push -u origin feature/b-spending  # 9. ブランチを GitHub に送る
 - `02` は後で「総合」の行を `INFLATION_SCENARIOS` に使う予定
 
 ## データの出典
-- 株価・配当・為替：Yahoo! Finance（`yfinance` で取得）。`ACWI`（iShares MSCI ACWI ETF）、`JPY=X`（米ドル/円）
+- 株価・配当・為替：Yahoo! Finance（`yfinance` で取得）。`ACWI`（iShares MSCI ACWI ETF）、`SPY`（SPDR S&P500 ETF、ドル建て）、`^N225`（日経平均株価、円建て。配当を含まない）、`JPY=X`（米ドル/円）
   - オルカン（eMAXIS Slim 全世界株式）は2018年設定で20年分のデータがないため、同じ MSCI ACWI 指数に連動する `ACWI`（2008年3月上場）で代用
 - 預金金利：メガバンクの普通預金金利 年0.5%（2026年11月2日から）
 - 家計簿CSV：架空のデータ（金額の水準は総務省「家計調査」、日本学生支援機構「学生生活調査」などを参考にした目安）
