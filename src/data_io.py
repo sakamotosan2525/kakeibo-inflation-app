@@ -46,6 +46,7 @@ MERGE_APPEND = "追加"        # 今までの行を残して、新しい行を�
 MERGE_MODES = [MERGE_OVERWRITE, MERGE_APPEND]
 
 # ---- 入力の表（st.data_editor）の列：区分は表ごとに決まるので持たない ----
+# 固定費から最初に入れる列（固定費には日付がないので、表では日付を空にしておく）
 EDITOR_COLUMNS = [COL_CATEGORY, COL_AMOUNT, COL_MEMO]
 
 # ---- 読み飛ばした行の理由（read_kakeibo_csv などの戻り値の skipped のキー） ----
@@ -55,6 +56,7 @@ SKIP_AMOUNT_RANGE = f"金額が範囲外（{AMOUNT_MIN:,}円〜{AMOUNT_MAX:,}円
 SKIP_KIND = "区分が「収入」「支出」以外"
 SKIP_CATEGORY_EMPTY = "費目が空"
 SKIP_CATEGORY_CPI = "支出の費目が10大費目にない"
+SKIP_DATE_MONTH = "日付が入力する年月の外"
 
 
 class ReadResult(NamedTuple):
@@ -298,13 +300,15 @@ def editor_table(fixed: pd.DataFrame | None, kind: str) -> pd.DataFrame:
         fixed: 固定費のDataFrame（区分・費目・金額・メモ）。None や空なら空の表
         kind: 表の区分（"収入" か "支出"）。その区分の固定費だけを入れる
     Returns:
-        費目・金額・メモの列のDataFrame（金額は空を入れられる整数の型 Int64）
+        日付・費目・金額・メモの列のDataFrame（日付は空。金額は空を入れられる整数の型 Int64）
     """
     if fixed is None or fixed.empty:
         rows = pd.DataFrame(columns=EDITOR_COLUMNS)
     else:
         rows = fixed.loc[fixed[COL_KIND] == kind, EDITOR_COLUMNS]
     return pd.DataFrame({
+        # 日付は空にしておく（空のまま保存するとその月の1日になる）
+        COL_DATE: pd.Series(pd.NaT, index=range(len(rows)), dtype="datetime64[ns]"),
         COL_CATEGORY: rows[COL_CATEGORY].astype(object).to_numpy(),
         COL_AMOUNT: pd.array(rows[COL_AMOUNT].to_numpy(), dtype="Int64"),
         COL_MEMO: rows[COL_MEMO].astype(object).to_numpy(),
@@ -316,7 +320,8 @@ def rows_from_editor(
 ) -> tuple[pd.DataFrame, dict[str, int]]:
     """収入の表と支出の表（st.data_editor の結果）から、家計簿の行を作る。
 
-    - 日付はその月の1日にする
+    - 日付が空の行はその月の1日にする（固定費など、日付を決めない行のため）
+    - 日付がその月の外の行は除く（画面では月の中しか選べないが、念のため確かめる）
     - 金額が空・0の行は、入力しなかった行として何も言わずに除く
     - 費目が空など、使えない行は除いて理由ごとの件数を返す
 
@@ -324,8 +329,8 @@ def rows_from_editor(
     関数のテストで確かめる。
 
     Args:
-        income: 収入の表（費目・金額・メモ）
-        expense: 支出の表（費目・金額・メモ）
+        income: 収入の表（日付・費目・金額・メモ。日付の列がなければ全部その月の1日）
+        expense: 支出の表（日付・費目・金額・メモ）
         month: 年月（"YYYY-MM"）
     Returns:
         (家計簿の行のDataFrame, {理由: 件数})
@@ -339,8 +344,20 @@ def rows_from_editor(
     rows = pd.concat(parts, ignore_index=True)
     if rows.empty:
         return empty_kakeibo(), {}
-    rows[COL_DATE] = f"{month}-01"
-    return _clean_rows(rows, with_date=True)
+
+    # 日付：空ならその月の1日にする
+    first_day = pd.Timestamp(f"{month}-01")
+    if COL_DATE in rows.columns:
+        date = pd.to_datetime(rows[COL_DATE], errors="coerce").fillna(first_day)
+    else:
+        date = pd.Series(first_day, index=rows.index)
+    # その月の外の日付の行は除き、件数を数える
+    outside = date.dt.strftime("%Y-%m") != month
+    rows[COL_DATE] = date.dt.strftime("%Y-%m-%d")
+    out, skipped = _clean_rows(rows[~outside], with_date=True)
+    if outside.any():
+        skipped[SKIP_DATE_MONTH] = int(outside.sum())
+    return out, skipped
 
 
 def merge_kakeibo(existing: pd.DataFrame | None, new: pd.DataFrame, mode: str = MERGE_APPEND) -> pd.DataFrame:
