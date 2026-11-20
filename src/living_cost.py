@@ -22,3 +22,101 @@
 """
 
 # TODO（担当：メンバーC）：ここに関数を作る
+from collections.abc import Iterable, Mapping
+
+import matplotlib.pyplot as plt
+import matplotlib_fontja
+import pandas as pd
+
+from src.constants import (
+    COL_AMOUNT,
+    COL_CATEGORY,
+    COL_DATE,
+    COL_KIND,
+    CPI_CATEGORIES,
+    DATA_DIR,
+    KIND_EXPENSE,
+)
+
+SCENARIO_FILE = DATA_DIR / "inflation_scenarios_dummy.csv"
+
+
+def monthly_category_average(df: pd.DataFrame, months: int = 12) -> pd.Series:
+    """直近12か月の平均支出"""
+    if months <= 0:
+        raise ValueError("months は1以上で指定してください。")
+
+    expenses = df.loc[df[COL_KIND] == KIND_EXPENSE, [COL_DATE, COL_CATEGORY, COL_AMOUNT]].copy()
+    if expenses.empty:
+        return pd.Series(0.0, index=CPI_CATEGORIES, name="月平均")
+
+    latest = expenses[COL_DATE].max().to_period("M")
+    periods = pd.period_range(end=latest, periods=months, freq="M")
+    expenses["_month"] = expenses[COL_DATE].dt.to_period("M")
+    monthly = (
+        expenses.groupby(["_month", COL_CATEGORY])[COL_AMOUNT]
+        .sum()
+        .unstack(fill_value=0)
+        .reindex(index=periods, fill_value=0)
+    )
+    return monthly.sum(axis=0).reindex(CPI_CATEGORIES, fill_value=0).div(months).rename("月平均")
+
+
+def load_scenario_rates() -> dict[str, float]:
+    """低め・ふつう・高めの年率シナリオをCSVから読み込んで返す。"""
+    table = pd.read_csv(SCENARIO_FILE, index_col=0, encoding="utf-8-sig")
+    if "年率" not in table.columns:
+        raise ValueError("物価上昇率シナリオに「年率」列がありません。")
+    return table["年率"].astype(float).to_dict()
+
+
+def calculate_living_costs(
+    monthly_costs: Mapping[str, float],
+    annual_rate: float,
+    years: Iterable[int] = (0, 5, 10),
+) -> pd.DataFrame:
+    """費目別の現在・将来の月間生活費を計算して返す。"""
+    years = tuple(years)
+    if any(year < 0 for year in years):
+        raise ValueError("years は0以上で指定してください。")
+    categories = [category for category in CPI_CATEGORIES if category in monthly_costs]
+    if not categories:
+        raise ValueError("計算する費目がありません。")
+
+    base = pd.Series({category: float(monthly_costs[category]) for category in categories})
+    # 将来の生活費 = 現在の生活費 × (1 + 年率) ^ 年数
+    result = pd.DataFrame(
+        {
+            f"{year}年後": base * ((1 + annual_rate) ** year)
+            for year in years
+        }
+    ).T
+    result.index.name = "時点"
+    return result
+
+
+def plot_living_costs(costs: pd.DataFrame) -> plt.Figure:
+    """生活費の合計を時点ごとに比較する棒グラフを返す。"""
+    totals = costs.sum(axis=1)
+    fig, ax = plt.subplots(figsize=(7, 5))
+    colors = ["#4C72B0", "#55A868", "#C44E52"]
+    bars = ax.bar(
+        totals.index,
+        totals.values,
+        color=[colors[index % len(colors)] for index in range(len(totals))],
+    )
+    ax.set_ylabel("月間生活費（円）")
+    ax.set_title("現在・5年後・10年後の月間生活費")
+    ax.grid(axis="y", linestyle="--", alpha=0.7)
+    ax.set_ylim(0, max(totals.max() * 1.25, 1))
+    for bar, value in zip(bars, totals):
+        ax.annotate(
+            f"{value:,.0f}円",
+            xy=(bar.get_x() + bar.get_width() / 2, value),
+            xytext=(0, 5),
+            textcoords="offset points",
+            ha="center",
+            va="bottom",
+        )
+    fig.tight_layout()
+    return fig
