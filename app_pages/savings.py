@@ -1,25 +1,245 @@
 """貯金・投資の試算（担当：メンバーA）。
 
-作る内容（次の作業で作る）
 - 積立額・期間・預金金利・投資の年率・物価上昇率のパターンを入力欄やスライダーで変える
-- 元本・貯金・投資の金額と実質の価値、推移の折れ線グラフを表示する
-- 注意書きを常に表示する
-使う部品：st.number_input、st.slider、st.radio、st.segmented_control、st.metric、st.pyplot、st.caption
-使う関数：src/savings.py（A）
+- 元本・貯金・投資の金額と実質の価値（st.metric）、推移の折れ線グラフを表示する
+- 折りたたみ：投資の年率の内訳、過去の実際の値動きで積み立てた場合（設計書にない追加の機能）
+- 注意書き・試算の前提・出典を常に表示する
+- 家計簿がなくても使える画面なので require_kakeibo() は呼ばない
+使う関数：src/savings.py（A）、src/state.py（入力の保存）
 """
 
+import matplotlib.pyplot as plt
+import pandas as pd
 import streamlit as st
 
-from src.ui import show_disclaimer, show_placeholder
+from src import savings as sv
+from src.constants import INFLATION_PATTERNS
+from src.state import (
+    KEY_SAV_DEPOSIT_PCT,
+    KEY_SAV_INFLATION,
+    KEY_SAV_MANUAL_PCT,
+    KEY_SAV_MONTHLY,
+    KEY_SAV_RATE_CHOICE,
+    KEY_SAV_YEARS,
+    WIDGET_SAV_DEPOSIT_PCT,
+    WIDGET_SAV_INFLATION,
+    WIDGET_SAV_MANUAL_PCT,
+    WIDGET_SAV_MONTHLY,
+    WIDGET_SAV_RATE_CHOICE,
+    WIDGET_SAV_YEARS,
+    bind_widget,
+    get_savings_conditions,
+)
+from src.ui import show_disclaimer
 
 st.title("貯金・投資の試算")
-show_placeholder(
-    "A",
-    [
-        "積立額・期間・預金金利・投資の年率・物価上昇率のパターンを入力欄やスライダーで変える",
-        "元本・貯金・投資の金額と実質の価値を表示する",
-        "推移の折れ線グラフ",
-        "注意書きを常に表示する",
-    ],
+st.caption("毎月いくらかを積み立てたとき、貯金と投資で将来いくらになるか、物価上昇を考えると今のお金でどのくらいの価値かを試算します。")
+
+# ---- 値動きのデータ（ACWI・ドル円）を読み込む ----
+market = sv.load_market_data()
+monthly = market["monthly"]
+if market["status"] == sv.STATUS_STALE:
+    st.warning(
+        f"最新のデータを取得できなかったため、保存済みの {market['data_until']:%Y年%m月} 時点のデータを使っています。"
+    )
+elif market["status"] == sv.STATUS_NONE:
+    st.error(
+        "値動きのデータを取得できず、保存済みのデータもありません。"
+        "投資の年率は「自分で入力」で試算します（時間をおいて開き直すと取得できることがあります）。"
+    )
+
+# 選べる投資の年率（配当込み・円換算）。データがなければ空
+if monthly is not None:
+    table = sv.cagr_table(monthly)
+    rate_options = sv.invest_rate_options(table)
+else:
+    table = None
+    rate_options = {}
+
+
+def format_rate_choice(choice: str) -> str:
+    """投資の年率の選択肢に、期間と年率を付けて表示する（例：全期間（2008年3月〜）年11.2%）。"""
+    if choice in rate_options:
+        opt = rate_options[choice]
+        start = pd.Timestamp(opt["start"])
+        return f"{choice}（{start.year}年{start.month}月〜）年{opt['rate']:.1%}"
+    return choice
+
+
+# ---- 入力 ----
+st.subheader("試算の条件")
+left, right = st.columns(2)
+with left:
+    st.number_input(
+        "毎月の積立額（円）",
+        min_value=sv.MONTHLY_MIN,
+        max_value=sv.MONTHLY_MAX,
+        step=sv.MONTHLY_STEP,
+        **bind_widget(KEY_SAV_MONTHLY, WIDGET_SAV_MONTHLY),
+    )
+    st.slider(
+        "期間（年）",
+        min_value=sv.YEARS_MIN,
+        max_value=sv.YEARS_MAX,
+        **bind_widget(KEY_SAV_YEARS, WIDGET_SAV_YEARS),
+    )
+    st.number_input(
+        "預金金利（年%）",
+        min_value=sv.DEPOSIT_RATE_MIN_PCT,
+        max_value=sv.DEPOSIT_RATE_MAX_PCT,
+        step=0.05,
+        format="%.2f",
+        help="初期値の0.5%は、メガバンクの普通預金の金利（2026年11月2日から）です。",
+        **bind_widget(KEY_SAV_DEPOSIT_PCT, WIDGET_SAV_DEPOSIT_PCT),
+    )
+
+with right:
+    show_manual = True
+    if rate_options:
+        choices = list(rate_options) + [sv.RATE_MANUAL]
+        st.radio(
+            "投資の年率（全世界株式 ACWI の過去の実績・配当込み・円換算）",
+            choices,
+            format_func=format_rate_choice,
+            **bind_widget(KEY_SAV_RATE_CHOICE, WIDGET_SAV_RATE_CHOICE, options=choices),
+        )
+        show_manual = get_savings_conditions()["rate_choice"] == sv.RATE_MANUAL
+    if show_manual:
+        st.number_input(
+            "投資の年率（年%、自分で入力）",
+            min_value=sv.MANUAL_RATE_MIN_PCT,
+            max_value=sv.MANUAL_RATE_MAX_PCT,
+            step=0.5,
+            format="%.1f",
+            **bind_widget(KEY_SAV_MANUAL_PCT, WIDGET_SAV_MANUAL_PCT),
+        )
+
+    # TODO（Bの物価上昇率ができたら差し替える）：INFLATION_PATTERNS を src/cpi.py の3パターンの値にする
+    st.segmented_control(
+        "物価上昇率のパターン",
+        list(INFLATION_PATTERNS),
+        required=True,
+        format_func=lambda name: f"{name}（年{INFLATION_PATTERNS[name]:.0%}）",
+        **bind_widget(KEY_SAV_INFLATION, WIDGET_SAV_INFLATION, options=list(INFLATION_PATTERNS)),
+    )
+    st.caption("物価上昇率は仮の値です（消費者物価指数の分析の結果ができたら差し替えます）。")
+
+# ---- 試算 ----
+cond = get_savings_conditions()
+monthly_amount = cond["monthly_amount"]
+years = cond["years"]
+deposit_rate = cond["deposit_rate"]
+choice = cond["rate_choice"] if rate_options else sv.RATE_MANUAL
+invest_rate = sv.resolve_invest_rate(choice, cond["manual_rate"], rate_options)
+scenario = cond["inflation_pattern"]
+inflation_rate = INFLATION_PATTERNS[scenario]
+
+sim = sv.build_simulation(monthly_amount, deposit_rate, invest_rate, years, {scenario: inflation_rate})
+result = sv.summarize_simulation(sim, scenario)
+
+# ---- 結果 ----
+st.subheader(f"{years}年後の結果（試算）")
+st.caption(
+    f"実質の価値＝今の物価で見たときの価値（物価上昇{scenario}：年{inflation_rate:.0%}）。"
+    "矢印の数字は元本との差（かっこ内は元本に対する割合）で、増えていれば緑、元本を下回れば赤で示します。"
 )
+
+
+def format_diff(diff: float, principal: float) -> str:
+    """元本との差を「+5,851,211円（+243.8%）」の形にする。
+
+    増えた・減った割合 = 元本との差 ÷ 元本（元本が0円のときは割合を出さない）
+    """
+    text = f"{diff:+,.0f}円"
+    if principal > 0:
+        text += f"（{diff / principal:+.1%}）"
+    return text
+
+
+def show_metric(container, label: str, value: float, diff: float | None = None) -> None:
+    """金額の st.metric を枠付きで出す。diff があれば元本との差と割合を色付きの矢印で出す（プラス緑・マイナス赤）。"""
+    container.metric(
+        label,
+        f"{value:,.0f}円",
+        delta=None if diff is None else format_diff(diff, result["principal"]),
+        delta_description=None if diff is None else "元本との差",
+        border=True,
+    )
+
+
+def show_real_value_badge(container, diff: float) -> None:
+    """実質の価値が元本を上回るか下回るかを、色付きのバッジで示す。"""
+    if round(diff) == 0:   # 積立額が0円のときなど
+        container.badge("元本と同じ", color="gray")
+    elif diff > 0:
+        container.badge("物価上昇を考えても元本より増える", icon=":material/trending_up:", color="green")
+    else:
+        container.badge("物価上昇で元本より目減りする", icon=":material/trending_down:", color="red")
+
+
+c1, c2, c3 = st.columns(3)
+show_metric(c1, "元本（積立額の累計）", result["principal"])
+show_metric(c2, f"貯金の金額（年{deposit_rate:.2%}）", result["saving"], result["saving_diff"])
+show_metric(c2, "貯金の実質の価値", result["saving_real"], result["saving_real_diff"])
+show_real_value_badge(c2, result["saving_real_diff"])
+show_metric(c3, f"投資の金額（年{invest_rate:.1%}）", result["invest"], result["invest_diff"])
+show_metric(c3, "投資の実質の価値", result["invest_real"], result["invest_real_diff"])
+show_real_value_badge(c3, result["invest_real_diff"])
+
+fig = sv.plot_simulation(sim, scenario, inflation_rate, years, monthly_amount, deposit_rate, invest_rate)
+st.pyplot(fig)
+plt.close(fig)  # 表示したら閉じる（開いたままだとメモリがたまる）
+
+# ---- 折りたたみ ----
+with st.expander("投資の年率の内訳"):
+    if table is None:
+        st.info("値動きのデータがないため、表示できません。")
+    else:
+        rate_cols = ["株価だけ（円換算）", "配当込み（円換算）", "株価だけ（ドル建て）", "配当込み（ドル建て）"]
+        st.dataframe(
+            table.style.format({c: "{:.2%}" for c in rate_cols}),
+            hide_index=True,
+        )
+        st.caption(
+            "年率＝(最後の価格÷最初の価格)^(1÷年数)−1（年平均成長率）。"
+            "試算には「配当込み（円換算）」を使います。期間や為替で年率は大きく変わります。"
+        )
+
+with st.expander("過去の実際の値動きで積み立てた場合"):
+    if monthly is None:
+        st.info("値動きのデータがないため、表示できません。")
+    elif monthly_amount <= 0:
+        st.info("毎月の積立額を1円以上にすると表示します。")
+    else:
+        bt = sv.backtest_dca(monthly["total_jpy"], monthly_amount)
+        fig_bt = sv.plot_backtest(bt, sv.TICKER, monthly_amount)
+        st.pyplot(fig_bt)
+        plt.close(fig_bt)
+        bs = sv.summarize_backtest(bt)
+        lines = [
+            f"- 積立の期間：{bs['start']:%Y年%m月}〜{bs['end']:%Y年%m月}（{bs['months']}か月）",
+            f"- 最後の元本 {bs['principal']:,.0f}円 → 評価額 {bs['value']:,.0f}円（元本の{bs['multiple']:.2f}倍）",
+            f"- 元本割れしていた月：{bs['below_months']}か月（全体の{bs['below_share']:.0%}）",
+        ]
+        if bs["below_months"] > 0:
+            lines.append(
+                f"- 元本に対して最も下がった月：{bs['worst_month']:%Y年%m月}"
+                f"（評価額は元本の{bs['worst_ratio']:.0%}）"
+            )
+        st.markdown("\n".join(lines))
+        st.caption(
+            "毎月初（前の月末の終値）に買い、月末の終値で評価した場合です。"
+            "同じ期間でも、始めた時期によって結果は大きく変わります。"
+        )
+
+# ---- 注意書き・前提・出典（常に表示） ----
+st.divider()
 show_disclaimer(invest=True)
+st.caption(
+    "試算の前提：税金・手数料は考えません（NISAを想定）。毎月初に積み立て、月ごとに複利で増えるとします。"
+    "投資の年率は過去の実績から決めた仮の値で、将来も同じになるとは限りません。"
+)
+st.caption(
+    "出典：Yahoo! Finance（yfinance で取得）の ACWI（iシェアーズ MSCI ACWI ETF、ドル建て）と JPY=X（ドル円）。"
+    "ACWI の価格はドル円の月末のレートで円に換算しています。"
+)
