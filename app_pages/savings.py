@@ -16,12 +16,14 @@ from src import savings as sv
 from src.constants import INFLATION_PATTERNS
 from src.state import (
     KEY_SAV_DEPOSIT_PCT,
+    KEY_SAV_FUND,
     KEY_SAV_INFLATION,
     KEY_SAV_MANUAL_PCT,
     KEY_SAV_MONTHLY,
     KEY_SAV_RATE_CHOICE,
     KEY_SAV_YEARS,
     WIDGET_SAV_DEPOSIT_PCT,
+    WIDGET_SAV_FUND,
     WIDGET_SAV_INFLATION,
     WIDGET_SAV_MANUAL_PCT,
     WIDGET_SAV_MONTHLY,
@@ -35,8 +37,21 @@ from src.ui import show_disclaimer
 st.title("貯金・投資の試算")
 st.caption("毎月いくらかを積み立てたとき、貯金と投資で将来いくらになるか、物価上昇を考えると今のお金でどのくらいの価値かを試算します。")
 
-# ---- 値動きのデータ（ACWI・ドル円）を読み込む ----
-market = sv.load_market_data()
+# ---- 投資先（指数）を選ぶ ----
+# 投資先によって値動きのデータと年率の選択肢が変わるので、ほかの入力より先に置く
+fund_names = list(sv.FUNDS)
+st.segmented_control(
+    "投資先（指数）",
+    fund_names,
+    required=True,
+    help="個別の銘柄は選べません。ほかの銘柄や商品の年率で試したいときは、投資の年率で「自分で入力」を選んでください。",
+    **bind_widget(KEY_SAV_FUND, WIDGET_SAV_FUND, options=fund_names, default=sv.DEFAULT_FUND),
+)
+fund = get_savings_conditions()["fund"]
+fund_info = sv.FUNDS[fund]
+
+# ---- 値動きのデータ（選んだ指数・ドル円）を読み込む ----
+market = sv.load_market_data(fund)
 monthly = market["monthly"]
 if market["status"] == sv.STATUS_STALE:
     st.warning(
@@ -50,7 +65,7 @@ elif market["status"] == sv.STATUS_NONE:
 
 # 選べる投資の年率（配当込み・円換算）。データがなければ空
 if monthly is not None:
-    table = sv.cagr_table(monthly)
+    table = sv.cagr_table(monthly, fund)
     rate_options = sv.invest_rate_options(table)
 else:
     table = None
@@ -98,7 +113,8 @@ with right:
     if rate_options:
         choices = list(rate_options) + [sv.RATE_MANUAL]
         st.radio(
-            "投資の年率（全世界株式 ACWI の過去の実績・配当込み・円換算）",
+            f"投資の年率（{fund}の過去の実績・{'配当込み' if fund_info['has_dividend'] else '配当を含まない'}・"
+            f"{'円建て' if fund_info['currency'] == 'JPY' else '円換算'}）",
             choices,
             format_func=format_rate_choice,
             **bind_widget(KEY_SAV_RATE_CHOICE, WIDGET_SAV_RATE_CHOICE, options=choices),
@@ -164,6 +180,7 @@ def show_metric(container, label: str, value: float, diff: float | None = None) 
         delta=None if diff is None else format_diff(diff, result["principal"]),
         delta_description=None if diff is None else "元本との差",
         border=True,
+        height="stretch",  # 矢印のない元本の枠も、同じ行のほかの枠と高さをそろえる
     )
 
 
@@ -177,14 +194,22 @@ def show_real_value_badge(container, diff: float) -> None:
         container.badge("物価上昇で元本より目減りする", icon=":material/trending_down:", color="red")
 
 
+# 2行 × 3列の枠：上の行は金額、下の行は実質の価値。列は 元本・貯金・投資
+# （行ごとに st.columns を作り、同じ行の枠の高さと位置をそろえる）
+st.markdown("**金額**")
 c1, c2, c3 = st.columns(3)
 show_metric(c1, "元本（積立額の累計）", result["principal"])
 show_metric(c2, f"貯金の金額（年{deposit_rate:.2%}）", result["saving"], result["saving_diff"])
-show_metric(c2, "貯金の実質の価値", result["saving_real"], result["saving_real_diff"])
-show_real_value_badge(c2, result["saving_real_diff"])
 show_metric(c3, f"投資の金額（年{invest_rate:.1%}）", result["invest"], result["invest_diff"])
-show_metric(c3, "投資の実質の価値", result["invest_real"], result["invest_real_diff"])
-show_real_value_badge(c3, result["invest_real_diff"])
+
+st.markdown("**実質の価値（今の物価で見たとき）**")
+r1, r2, r3 = st.columns(3)
+show_metric(r1, "元本の実質の価値（金利0%で置いておいた場合）", result["principal_real"], result["principal_real_diff"])
+show_real_value_badge(r1, result["principal_real_diff"])
+show_metric(r2, "貯金の実質の価値", result["saving_real"], result["saving_real_diff"])
+show_real_value_badge(r2, result["saving_real_diff"])
+show_metric(r3, "投資の実質の価値", result["invest_real"], result["invest_real_diff"])
+show_real_value_badge(r3, result["invest_real_diff"])
 
 fig = sv.plot_simulation(sim, scenario, inflation_rate, years, monthly_amount, deposit_rate, invest_rate)
 st.pyplot(fig)
@@ -196,14 +221,20 @@ with st.expander("投資の年率の内訳"):
         st.info("値動きのデータがないため、表示できません。")
     else:
         rate_cols = ["株価だけ（円換算）", "配当込み（円換算）", "株価だけ（ドル建て）", "配当込み（ドル建て）"]
+        if fund_info["currency"] == "JPY":
+            # 円建ての指数は換算しないので、ドル建ての列は出さない
+            rate_cols = rate_cols[:2]
         st.dataframe(
-            table.style.format({c: "{:.2%}" for c in rate_cols}),
+            table[["銘柄", "期間", "開始", "終了"] + rate_cols].style.format({c: "{:.2%}" for c in rate_cols}),
             hide_index=True,
         )
-        st.caption(
+        caption = (
             "年率＝(最後の価格÷最初の価格)^(1÷年数)−1（年平均成長率）。"
             "試算には「配当込み（円換算）」を使います。期間や為替で年率は大きく変わります。"
         )
+        if not fund_info["has_dividend"]:
+            caption += "日経平均は配当を含まない指数なので、配当込みの値も株価だけと同じです（実際の投資信託より低めに出ます）。"
+        st.caption(caption)
 
 with st.expander("過去の実際の値動きで積み立てた場合"):
     if monthly is None:
@@ -212,7 +243,7 @@ with st.expander("過去の実際の値動きで積み立てた場合"):
         st.info("毎月の積立額を1円以上にすると表示します。")
     else:
         bt = sv.backtest_dca(monthly["total_jpy"], monthly_amount)
-        fig_bt = sv.plot_backtest(bt, sv.TICKER, monthly_amount)
+        fig_bt = sv.plot_backtest(bt, fund, monthly_amount)
         st.pyplot(fig_bt)
         plt.close(fig_bt)
         bs = sv.summarize_backtest(bt)
@@ -239,7 +270,11 @@ st.caption(
     "試算の前提：税金・手数料は考えません（NISAを想定）。毎月初に積み立て、月ごとに複利で増えるとします。"
     "投資の年率は過去の実績から決めた仮の値で、将来も同じになるとは限りません。"
 )
-st.caption(
-    "出典：Yahoo! Finance（yfinance で取得）の ACWI（iシェアーズ MSCI ACWI ETF、ドル建て）と JPY=X（ドル円）。"
-    "ACWI の価格はドル円の月末のレートで円に換算しています。"
-)
+if fund_info["currency"] == "JPY":
+    source = f"出典：Yahoo! Finance（yfinance で取得）の {fund_info['source']}。"
+else:
+    source = (
+        f"出典：Yahoo! Finance（yfinance で取得）の {fund_info['source']} と JPY=X（ドル円）。"
+        "ドル建ての価格はドル円の月末のレートで円に換算しています。"
+    )
+st.caption(source)
