@@ -130,13 +130,14 @@ VS Code で `notebooks/` の `.ipynb` を開き、右上の「カーネルの選
 
 ### 毎回の作業（コマンドの場合。例：メンバーBが集計を作る）
 ```powershell
+.venv\Scripts\activate                # 0. 仮想環境を有効にする（Mac は source .venv/bin/activate。忘れるとライブラリが .venv の外に入る）
 git switch main                       # 1. main に移る
 git pull                              # 2. main を最新にする（作業前に必ず）
 pip install -r requirements.txt       #    （ライブラリが増えていたら入る）
 git switch -c feature/b-spending      # 3. 自分の作業用のブランチを作る（2回目以降は git switch feature/b-spending）
 # 4. 自分の担当のファイルだけ作る・直す（例：src/spending.py、app_pages/kakeibo_analysis.py の集計の部分）
-streamlit run main.py                 # 5. 自分の画面がエラーなく動くか確かめる
-pytest                                #    テストが通るか確かめる
+streamlit run main.py                 # 5. 自分の画面がエラーなく動くか確かめる（動き続けるので、確かめたら Ctrl+C で止める）
+pytest                                #    止めてからテストが通るか確かめる
 git status                            # 6. 変更したファイルを確認
 git add src/spending.py app_pages/kakeibo_analysis.py   # 7. 自分のファイルだけ追加（git add . は使わない）
 git commit -m "家計簿の集計：月ごとの収支を作った"    # 8. コミット（日本語でOK）
@@ -162,6 +163,7 @@ git push -u origin feature/b-spending  # 9. ブランチを GitHub に送る
 - **自分の担当の `app_pages/`・`src/` のファイルだけを変更する**（他人のファイル・ノートブックは編集しない）
 - **`git add .` は使わない**（ファイル名を指定して add する）
 - 他人のノートブックを試しに実行して差分が出たら、`git restore <ファイル>` で元に戻す
+- **2人が触るファイル（`app_pages/kakeibo_analysis.py`：B の集計と C のグラフ）は、どちらが先に書くかを決めておく**。先の人の Pull Request が merge されてから、もう1人が main を pull して書き足す（同時に変えると衝突しやすい）
 - 共通の部品（`src/constants.py` など A のファイル）に足してほしいものがあれば、Pull Request のコメントやチームで A に頼む
 
 ## 公開の手順（Streamlit Community Cloud）
