@@ -141,16 +141,27 @@ result = sv.summarize_simulation(sim, scenario)
 st.subheader(f"{years}年後の結果（試算）")
 st.caption(
     f"実質の価値＝今の物価で見たときの価値（物価上昇{scenario}：年{inflation_rate:.0%}）。"
-    "矢印の数字は元本との差で、増えていれば緑、元本を下回れば赤で示します。"
+    "矢印の数字は元本との差（かっこ内は元本に対する割合）で、増えていれば緑、元本を下回れば赤で示します。"
 )
 
 
+def format_diff(diff: float, principal: float) -> str:
+    """元本との差を「+5,851,211円（+243.8%）」の形にする。
+
+    増えた・減った割合 = 元本との差 ÷ 元本（元本が0円のときは割合を出さない）
+    """
+    text = f"{diff:+,.0f}円"
+    if principal > 0:
+        text += f"（{diff / principal:+.1%}）"
+    return text
+
+
 def show_metric(container, label: str, value: float, diff: float | None = None) -> None:
-    """金額の st.metric を枠付きで出す。diff があれば元本との差を色付きの矢印で出す（プラス緑・マイナス赤）。"""
+    """金額の st.metric を枠付きで出す。diff があれば元本との差と割合を色付きの矢印で出す（プラス緑・マイナス赤）。"""
     container.metric(
         label,
         f"{value:,.0f}円",
-        delta=None if diff is None else f"{diff:+,.0f}円",
+        delta=None if diff is None else format_diff(diff, result["principal"]),
         delta_description=None if diff is None else "元本との差",
         border=True,
     )
@@ -158,7 +169,9 @@ def show_metric(container, label: str, value: float, diff: float | None = None) 
 
 def show_real_value_badge(container, diff: float) -> None:
     """実質の価値が元本を上回るか下回るかを、色付きのバッジで示す。"""
-    if diff >= 0:
+    if round(diff) == 0:   # 積立額が0円のときなど
+        container.badge("元本と同じ", color="gray")
+    elif diff > 0:
         container.badge("物価上昇を考えても元本より増える", icon=":material/trending_up:", color="green")
     else:
         container.badge("物価上昇で元本より目減りする", icon=":material/trending_down:", color="red")

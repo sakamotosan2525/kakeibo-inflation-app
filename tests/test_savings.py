@@ -240,6 +240,7 @@ def test_page_normal(tmp_path, monkeypatch, clear_cache):
     assert at.metric[0].delta in (None, "")
     assert all(m.delta for m in at.metric[1:])
     assert at.metric[2].delta.startswith("-")
+    assert at.metric[2].delta.endswith("%）")   # 元本に対する割合も出る（例：-701,214円（-29.2%））
     # 実質の価値が元本を下回るか上回るかを色付きのバッジ（st.badge は markdown として出る）で示す
     badges = [m.value for m in at.markdown if "-badge[" in m.value]
     assert any(b.startswith(":red-badge[") and "目減り" in b for b in badges)
