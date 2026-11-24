@@ -1,6 +1,6 @@
 """家計簿の入力（担当：メンバーA。明細CSVの取り込みはメンバーC）。
 
-- 1か月分のまとめ入力：年月を選び、収入と支出を表（st.data_editor）でまとめて入れる
+- 1か月分のまとめ入力：年月を選び、収入と支出を表（st.data_editor）でまとめて入れる（日付は任意。空ならその月の1日）
 - 固定費の登録：家賃・スマホ代・サブスクなどを登録し、まだ入力していない月の表に最初から入れる
 - CSVで保存・読み込み：自分のデータをダウンロード（利用者のPCに保存）、次回はアップロードで読み込む
 - 編集するのはいつも「自分のデータ」（サンプルは変わらない）。データはサーバーに保存しない
@@ -111,6 +111,18 @@ def editor_config(categories: list[str]) -> dict:
     }
 
 
+def date_config(month: str) -> dict:
+    """入力の表の日付の列の設定：入力する年月の中の日付だけを選べるようにする。"""
+    first_day = pd.Timestamp(f"{month}-01")
+    last_day = first_day + pd.offsets.MonthEnd(0)   # その月の最後の日
+    return {
+        COL_DATE: st.column_config.DateColumn(
+            "日付", min_value=first_day.date(), max_value=last_day.date(), format="YYYY-MM-DD",
+            help="空のままなら、その月の1日として保存します。",
+        )
+    }
+
+
 def show_kakeibo_table(df: pd.DataFrame) -> None:
     """家計簿の行を、日付を "YYYY-MM-DD" にして表で見せる。"""
     view = df.copy()
@@ -163,7 +175,7 @@ with tab_month:
             key=f"income_editor_{month}_{version}",
             num_rows="dynamic",
             hide_index=True,
-            column_config=editor_config(INCOME_CATEGORIES),
+            column_config={**date_config(month), **editor_config(INCOME_CATEGORIES)},
         )
         st.markdown(f"**{label}の支出**")
         expense = st.data_editor(
@@ -171,9 +183,12 @@ with tab_month:
             key=f"expense_editor_{month}_{version}",
             num_rows="dynamic",
             hide_index=True,
-            column_config=editor_config(CPI_CATEGORIES),
+            column_config={**date_config(month), **editor_config(CPI_CATEGORIES)},
         )
-        st.caption("行は表の下の「＋」で増やせます。金額が空・0の行は保存しません。")
+        st.caption(
+            "行は表の下の「＋」で増やせます。日付が空の行はその月の1日として保存します。"
+            "金額が空・0の行は保存しません。"
+        )
 
         mode = MERGE_APPEND
         if has_month:

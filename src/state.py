@@ -37,12 +37,14 @@ KEY_SAV_DEPOSIT_PCT = "sav_deposit_pct"      # 預金金利（年%）
 KEY_SAV_RATE_CHOICE = "sav_rate_choice"      # 投資の年率の選び方（全期間／直近10年／直近5年／自分で入力）
 KEY_SAV_MANUAL_PCT = "sav_manual_pct"        # 自分で入力した投資の年率（年%）
 KEY_SAV_INFLATION = "sav_inflation"          # 物価上昇率のパターン（低め／ふつう／高め）
+KEY_SAV_FUND = "sav_fund"                    # 投資先（全世界株式／米国株式／日本株式）
 WIDGET_SAV_MONTHLY = "_widget_sav_monthly"
 WIDGET_SAV_YEARS = "_widget_sav_years"
 WIDGET_SAV_DEPOSIT_PCT = "_widget_sav_deposit_pct"
 WIDGET_SAV_RATE_CHOICE = "_widget_sav_rate_choice"
 WIDGET_SAV_MANUAL_PCT = "_widget_sav_manual_pct"
 WIDGET_SAV_INFLATION = "_widget_sav_inflation"
+WIDGET_SAV_FUND = "_widget_sav_fund"
 
 # ---- 家計簿の入力画面（app_pages/kakeibo_input.py） ----
 KEY_INPUT_MONTH = "input_month"              # 入力する年月（"YYYY-MM" か None。None なら先月）
@@ -67,6 +69,7 @@ _DEFAULTS = {
     KEY_SAV_RATE_CHOICE: savings.RATE_FULL,
     KEY_SAV_MANUAL_PCT: savings.DEFAULT_MANUAL_RATE_PCT,
     KEY_SAV_INFLATION: INFLATION_PATTERN_DEFAULT,
+    KEY_SAV_FUND: savings.DEFAULT_FUND,
 }
 
 
@@ -112,7 +115,8 @@ def get_savings_conditions() -> dict:
     Returns:
         monthly_amount（毎月の積立額、円）、years（期間、年）、
         deposit_rate（預金金利、小数。例：0.005）、rate_choice（投資の年率の選び方）、
-        manual_rate（自分で入力した投資の年率、小数）、inflation_pattern（物価上昇率のパターン名）の dict
+        manual_rate（自分で入力した投資の年率、小数）、inflation_pattern（物価上昇率のパターン名）、
+        fund（投資先の名前）の dict
     """
     return {
         "monthly_amount": st.session_state[KEY_SAV_MONTHLY],
@@ -122,6 +126,7 @@ def get_savings_conditions() -> dict:
         "rate_choice": st.session_state[KEY_SAV_RATE_CHOICE],
         "manual_rate": st.session_state[KEY_SAV_MANUAL_PCT] / 100,
         "inflation_pattern": st.session_state[KEY_SAV_INFLATION],
+        "fund": st.session_state[KEY_SAV_FUND],
     }
 
 

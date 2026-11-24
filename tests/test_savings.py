@@ -25,6 +25,7 @@ from src.state import (
     KEY_SAV_INFLATION,
     KEY_SAV_MONTHLY,
     KEY_SAV_YEARS,
+    WIDGET_SAV_FUND,
     WIDGET_SAV_INFLATION,
     WIDGET_SAV_MANUAL_PCT,
     WIDGET_SAV_MONTHLY,
@@ -133,6 +134,9 @@ def test_build_and_summarize_simulation():
     assert s["saving_diff"] == pytest.approx(0)   # 金利0%なら金額は元本と同じ
     assert s["saving_real_diff"] < 0   # 金利0%・物価上昇2%なら実質の価値は元本を下回る
     assert s["invest_real_diff"] == pytest.approx(s["invest_real"] - s["principal"])
+    # 元本の実質の価値（金利0%で置いておいた場合）は、金利0%の貯金の実質の価値と同じ
+    assert s["principal_real"] == pytest.approx(s["saving_real"])
+    assert s["principal_real_diff"] == pytest.approx(s["principal_real"] - s["principal"])
 
 
 def test_invest_rate_options_and_resolve():
@@ -234,13 +238,15 @@ def test_page_normal(tmp_path, monkeypatch, clear_cache):
     at = open_savings_page()
     assert not at.exception
     assert at.title[0].value == "貯金・投資の試算"
-    assert len(at.metric) == 5
+    assert len(at.metric) == 6
     assert at.metric[0].value == "2,400,000円"   # 初期値：1万円 × 12か月 × 20年
-    # 元本以外の4つには元本との差（delta）が出る。貯金の実質の価値は元本を下回る（金利0.5% < 物価上昇2%）
+    # 並びは 上の行：元本・貯金・投資の金額、下の行：元本・貯金・投資の実質の価値
+    # 元本以外の5つには元本との差（delta）が出る。元本と貯金の実質の価値は元本を下回る（金利0.5% < 物価上昇2%）
     assert at.metric[0].delta in (None, "")
     assert all(m.delta for m in at.metric[1:])
-    assert at.metric[2].delta.startswith("-")
-    assert at.metric[2].delta.endswith("%）")   # 元本に対する割合も出る（例：-701,214円（-29.2%））
+    assert at.metric[3].delta.startswith("-")
+    assert at.metric[4].delta.startswith("-")
+    assert at.metric[4].delta.endswith("%）")   # 元本に対する割合も出る（例：-701,214円（-29.2%））
     # 実質の価値が元本を下回るか上回るかを色付きのバッジ（st.badge は markdown として出る）で示す
     badges = [m.value for m in at.markdown if "-badge[" in m.value]
     assert any(b.startswith(":red-badge[") and "目減り" in b for b in badges)
@@ -261,7 +267,7 @@ def test_page_stale_cache_shows_warning(tmp_path, monkeypatch, clear_cache):
     at = open_savings_page()
     assert not at.exception
     assert "2026年10月 時点" in at.warning[0].value
-    assert len(at.metric) == 5
+    assert len(at.metric) == 6
 
 
 def test_page_without_data_uses_manual_rate(tmp_path, monkeypatch, clear_cache):
@@ -273,11 +279,58 @@ def test_page_without_data_uses_manual_rate(tmp_path, monkeypatch, clear_cache):
     assert "値動きのデータを取得できず" in at.error[0].value
     assert len(at.radio) == 0
     assert at.number_input(key=WIDGET_SAV_MANUAL_PCT).value == sv.DEFAULT_MANUAL_RATE_PCT
-    assert len(at.metric) == 5
+    assert len(at.metric) == 6
     assert "投資の金額（年5.0%）" in [m.label for m in at.metric]
     # 折りたたみの中は「表示できません」の案内
     assert all("表示できません" in i.value for i in at.info)
     assert len(at.info) == 2
+
+
+def retry_buttons(at: AppTest) -> list:
+    """画面にある「もう一度取得する」ボタンを返す。"""
+    return [b for b in at.button if b.label == "もう一度取得する"]
+
+
+def test_retry_button_refetches_after_failure(tmp_path, monkeypatch, clear_cache):
+    """取得に失敗したら st.error とボタンが出て、取得できるようにしてから押すと取り直して年率の選択肢が出る。"""
+    monkeypatch.setattr(sv, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(sv, "_fetch_from_yahoo", failing_fetch)
+    at = open_savings_page()
+    assert not at.exception
+    assert "もう一度取得する" in at.error[0].value
+    assert len(retry_buttons(at)) == 1
+    assert len(at.radio) == 0
+
+    # 取得できる状態に差し替える。ボタンを押さないと、覚えた失敗の結果がそのまま使われる
+    monkeypatch.setattr(sv, "_fetch_from_yahoo", fake_fetch)
+    at.run()
+    assert len(at.error) == 1 and len(at.radio) == 0
+
+    retry_buttons(at)[0].click().run()
+    assert not at.exception
+    assert not at.error and not at.warning
+    assert at.radio[0].options[0].startswith("全期間（")
+    assert len(retry_buttons(at)) == 0
+
+
+def test_retry_button_shown_with_stale_data(tmp_path, monkeypatch, clear_cache):
+    """古い保存済みのデータを使うとき（st.warning）も、ボタンが出る。"""
+    monkeypatch.setattr(sv, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(sv, "_fetch_from_yahoo", failing_fetch)
+    write_cache(tmp_path, "ACWI", age_days=40)
+    write_cache(tmp_path, "JPY=X", age_days=40)
+    at = open_savings_page()
+    assert len(at.warning) == 1
+    assert len(retry_buttons(at)) == 1
+
+
+def test_no_retry_button_when_data_available(tmp_path, monkeypatch, clear_cache):
+    """データが取れているときは、ボタンを出さない。"""
+    monkeypatch.setattr(sv, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(sv, "_fetch_from_yahoo", fake_fetch)
+    at = open_savings_page()
+    assert not at.exception
+    assert len(retry_buttons(at)) == 0
 
 
 def test_inputs_kept_after_page_switch(tmp_path, monkeypatch, clear_cache):
@@ -308,3 +361,38 @@ def test_manual_rate_input_appears_when_selected(tmp_path, monkeypatch, clear_ca
     at.radio[0].set_value(sv.RATE_MANUAL).run()
     assert not at.exception
     assert at.number_input(key=WIDGET_SAV_MANUAL_PCT).value == sv.DEFAULT_MANUAL_RATE_PCT
+
+
+def test_load_market_data_jpy_fund_skips_fx(tmp_path, monkeypatch, clear_cache):
+    """円建ての指数（日経平均）は換算しないので、ドル円を読まない（fx は 1）。"""
+    monkeypatch.setattr(sv, "CACHE_DIR", tmp_path)
+    fetched = []
+
+    def recording_fetch(ticker: str, years: int) -> pd.DataFrame:
+        fetched.append(ticker)
+        return fake_fetch(ticker, years)
+
+    monkeypatch.setattr(sv, "_fetch_from_yahoo", recording_fetch)
+    market = sv.load_market_data(sv.FUND_NIKKEI)
+    assert market["status"] == sv.STATUS_FETCHED
+    assert fetched == [sv.FUNDS[sv.FUND_NIKKEI]["ticker"]]
+    assert (market["monthly"]["fx"] == 1.0).all()
+
+
+def test_page_switch_fund(tmp_path, monkeypatch, clear_cache):
+    """投資先を切り替えると、年率の見出しと出典が変わり、画面を切り替えても選んだ投資先が残る。"""
+    monkeypatch.setattr(sv, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(sv, "_fetch_from_yahoo", fake_fetch)
+    at = open_savings_page()
+    assert at.segmented_control(key=WIDGET_SAV_FUND).value == sv.DEFAULT_FUND
+    at.segmented_control(key=WIDGET_SAV_FUND).set_value(sv.FUND_NIKKEI).run()
+    assert not at.exception
+    assert sv.FUND_NIKKEI in at.radio[0].label
+    captions = " ".join(c.value for c in at.caption)
+    assert "^N225" in captions and "JPY=X" not in captions
+    at.switch_page("app_pages/guide.py").run()
+    at.switch_page(SAVINGS_PAGE).run()
+    assert at.segmented_control(key=WIDGET_SAV_FUND).value == sv.FUND_NIKKEI
+    at.segmented_control(key=WIDGET_SAV_FUND).set_value(sv.FUND_SP500).run()
+    assert not at.exception
+    assert "SPY" in " ".join(c.value for c in at.caption)

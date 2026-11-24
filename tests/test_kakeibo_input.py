@@ -141,17 +141,30 @@ def test_input_month_options():
 
 
 def test_rows_from_editor():
-    """表から行を作る：日付はその月の1日、金額が空・0の行は除く、費目が空の行は件数を返す。"""
+    """表から行を作る：日付が空ならその月の1日、金額が空・0の行は除く、費目が空の行は件数を返す。"""
     income = d.editor_table(fixed_costs(), "収入")
     expense = d.editor_table(fixed_costs(), "支出")
-    expense.loc[len(expense)] = ["食料", 0, "0円は保存しない"]
-    expense.loc[len(expense)] = ["食料", pd.NA, "空も保存しない"]
-    expense.loc[len(expense)] = [None, 500, "費目が空"]
+    assert income[COL_DATE].isna().all()   # 固定費の行は日付が空
+    expense.loc[len(expense)] = [pd.NaT, "食料", 0, "0円は保存しない"]
+    expense.loc[len(expense)] = [pd.NaT, "食料", pd.NA, "空も保存しない"]
+    expense.loc[len(expense)] = [pd.NaT, None, 500, "費目が空"]
     rows, skipped = d.rows_from_editor(income, expense, "2026-10")
     assert len(rows) == 3
     assert (rows[COL_DATE] == pd.Timestamp("2026-10-01")).all()
     assert rows[COL_KIND].tolist().count("収入") == 1
     assert skipped == {d.SKIP_CATEGORY_EMPTY: 1}
+
+
+def test_rows_from_editor_with_date():
+    """日付を入れた行はその日付で保存し、その月の外の日付の行は除いて件数を返す。"""
+    income = d.editor_table(None, "収入")
+    expense = d.editor_table(None, "支出")
+    expense.loc[len(expense)] = [pd.Timestamp("2026-10-15"), "食料", 800, "スーパー"]
+    expense.loc[len(expense)] = [pd.Timestamp("2026-10-31"), "教養娯楽", 1500, "映画"]
+    expense.loc[len(expense)] = [pd.Timestamp("2026-11-01"), "食料", 300, "次の月"]
+    rows, skipped = d.rows_from_editor(income, expense, "2026-10")
+    assert rows[COL_DATE].dt.strftime("%Y-%m-%d").tolist() == ["2026-10-15", "2026-10-31"]
+    assert skipped == {d.SKIP_DATE_MONTH: 1}
 
 
 def test_rows_from_empty_editor():

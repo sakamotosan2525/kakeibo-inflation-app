@@ -13,7 +13,7 @@
 
 ノートブックから移さなかったもの：save_fig（PNGの保存はしない）、plot_price_and_dividend、
 plot_scenarios、average_monthly_surplus（アプリでは使わない）、get_currency（通信が必要なので、
-ACWI はドル建てとして定数 TICKER_CURRENCY にした）
+銘柄ごとの通貨は定数 FUNDS に書いた）
 
 関数の決まり（全員共通。CLAUDE.md にも同じことを書いている）
 - 家計簿は「日付・区分・費目・金額・メモ」の列のDataFrameで受け取る
@@ -46,9 +46,33 @@ from src.constants import CACHE_DIR
 # 1. 定数
 # =====================================================================
 
-# ---- 銘柄 ----
-TICKER = "ACWI"            # 全世界株式のETF（iシェアーズ MSCI ACWI ETF）
-TICKER_CURRENCY = "USD"    # ACWI はドル建て（ノートブックの get_currency の代わり）
+# ---- 投資先（指数）の選択肢 ----
+# 個別の銘柄は選べないようにする（助言に見えやすく、過去の年率も当てにならないため。
+# 個別の銘柄を試したいときは「自分で入力」で年率を入れてもらう）
+FUND_ACWI = "全世界株式（オルカン）"
+FUND_SP500 = "米国株式（S&P500）"
+FUND_NIKKEI = "日本株式（日経平均）"
+# 名前 → ticker（Yahoo! Finance の銘柄コード）、currency（通貨。ノートブックの get_currency の代わり）、
+#         has_dividend（配当込みの値があるか）、source（出典に書く説明）
+FUNDS = {
+    FUND_ACWI: {
+        "ticker": "ACWI", "currency": "USD", "has_dividend": True,
+        # オルカン（eMAXIS Slim 全世界株式）と同じ MSCI ACWI 指数に連動するETFで代わりに計算する
+        "source": "ACWI（iシェアーズ MSCI ACWI ETF、ドル建て。オルカンと同じ MSCI ACWI 指数に連動）",
+    },
+    FUND_SP500: {
+        "ticker": "SPY", "currency": "USD", "has_dividend": True,
+        "source": "SPY（SPDR S&P500 ETF、ドル建て）",
+    },
+    FUND_NIKKEI: {
+        # 日本のETF（1321.T など）は Yahoo! Finance の配当・分割の調整がおかしいので、指数そのものを使う
+        "ticker": "^N225", "currency": "JPY", "has_dividend": False,
+        "source": "^N225（日経平均株価の指数、円建て。配当を含まない）",
+    },
+}
+DEFAULT_FUND = FUND_ACWI
+TICKER = FUNDS[DEFAULT_FUND]["ticker"]               # 初期の投資先の銘柄コード
+TICKER_CURRENCY = FUNDS[DEFAULT_FUND]["currency"]    # 初期の投資先の通貨
 FX_TICKER = "JPY=X"        # 為替（米ドル/円）
 DATA_YEARS = 20            # yfinance で取得する過去データの長さ（年）
 CACHE_MAX_AGE_DAYS = 30    # 保存したデータを使う日数。これを過ぎたら取り直す
@@ -190,27 +214,38 @@ def load_price_data(
 
 
 @st.cache_data(ttl=60 * 60 * 24, show_spinner="値動きのデータを読み込んでいます…")
-def load_market_data() -> dict:
-    """ACWI と ドル円 を読み込み、円換算の月次データにして返す（画面から呼ぶ入口）。
+def load_market_data(fund: str = DEFAULT_FUND) -> dict:
+    """投資先の値動きと（ドル建てなら）ドル円を読み込み、円換算の月次データにして返す（画面から呼ぶ入口）。
 
-    @st.cache_data で1日（ttl）結果を覚えるので、画面を動かすたびに読み直さない。
+    @st.cache_data で1日（ttl）結果を覚えるので、画面を動かすたびに読み直さない（投資先ごとに覚える）。
 
+    Args:
+        fund: 投資先の名前（FUNDS のキー。ないときは DEFAULT_FUND）
     Returns:
         {"monthly": 月次データ（to_monthly_jpy の戻り値。使えなければ None）,
          "status": 2つのデータの状態のうち悪いほう,
          "data_until": 何年何月何日までのデータか（pd.Timestamp。なければ None）}
     """
-    price = load_price_data(TICKER)
-    fx = load_price_data(FX_TICKER)
-    status = max(price.status, fx.status, key=_STATUS_ORDER.index)
-    if price.df is None or fx.df is None:
-        return {"monthly": None, "status": STATUS_NONE, "data_until": None}
+    info = FUNDS.get(fund, FUNDS[DEFAULT_FUND])
+    price = load_price_data(info["ticker"])
+    if info["currency"] == "JPY":
+        # 円建てなら換算しないので、ドル円は読まない
+        fx_df, statuses = None, [price.status]
+        if price.df is None:
+            return {"monthly": None, "status": STATUS_NONE, "data_until": None}
+        data_until = price.df.index[-1]
+    else:
+        fx = load_price_data(FX_TICKER)
+        fx_df, statuses = fx.df, [price.status, fx.status]
+        if price.df is None or fx.df is None:
+            return {"monthly": None, "status": STATUS_NONE, "data_until": None}
+        # 2つのデータのうち、早く終わるほうの日付まで
+        data_until = min(price.df.index[-1], fx.df.index[-1])
+    status = max(statuses, key=_STATUS_ORDER.index)
 
-    monthly = to_monthly_jpy(price.df, fx.df, TICKER_CURRENCY)
+    monthly = to_monthly_jpy(price.df, fx_df, info["currency"])
     if len(monthly) < 2:   # 年率を計算できない（2か月以上必要）
         return {"monthly": None, "status": STATUS_NONE, "data_until": None}
-    # 2つのデータのうち、早く終わるほうの日付まで
-    data_until = min(price.df.index[-1], fx.df.index[-1])
     return {"monthly": monthly, "status": status, "data_until": data_until}
 
 
@@ -223,7 +258,7 @@ def to_monthly_jpy(price_df: pd.DataFrame, fx_df: pd.DataFrame, currency: str = 
 
     Args:
         price_df: 銘柄の日次データ（load_price_data の df）
-        fx_df: ドル円の日次データ
+        fx_df: ドル円の日次データ（currency が "JPY" なら使わないので None でよい）
         currency: 銘柄の通貨（"JPY" なら換算しない）
     Returns:
         index は月末日。列は price_usd/total_usd（現地通貨のまま）、fx（ドル円）、
@@ -403,17 +438,21 @@ def summarize_simulation(sim: pd.DataFrame, scenario: str) -> dict:
         scenario: 実質の価値に使う物価上昇率のパターン名（sim に入っているもの）
     Returns:
         principal（元本）、saving・invest（貯金・投資の金額）、
-        saving_real・invest_real（実質の価値）、
-        saving_diff・invest_diff（金額 − 元本）、
-        saving_real_diff・invest_real_diff（実質の価値 − 元本。マイナスなら元本を下回る）
-        の dict（円、float）
+        saving_real・invest_real・principal_real（実質の価値。principal_real は
+        金利0%で置いておいた場合）、saving_diff・invest_diff（金額 − 元本）、
+        saving_real_diff・invest_real_diff・principal_real_diff
+        （実質の価値 − 元本。マイナスなら元本を下回る）の dict（円、float）
     """
     last = sim.iloc[-1]
     principal = float(last["principal"])
     saving_real = float(last[f"貯金_実質_{scenario}"])
     invest_real = float(last[f"投資_実質_{scenario}"])
+    principal_real = float(last[f"元本_実質_{scenario}"])
     return {
         "principal": principal,
+        "principal_real": principal_real,
+        # 元本との差 = 元本の実質の価値 − 元本（金利0%で置いておくと、物価上昇でいくら目減りするか）
+        "principal_real_diff": principal_real - principal,
         "saving": float(last["貯金_名目"]),
         "invest": float(last["投資_名目"]),
         "saving_real": saving_real,

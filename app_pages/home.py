@@ -1,37 +1,133 @@
 """ホーム（今月のまとめ）（担当：メンバーA）。
 
-作る内容（本番は後のホーム画面の作業で作る）
-- 選んだ月の収入・支出・収支（前月との差）
-- 自分の物価上昇率、10年後の生活費、貯金・投資の試算結果を数値で並べる
-- 各画面へのリンク
-使う部品：st.metric、st.columns、st.page_link
+- 選んだ月の収入・支出・収支を、前月との差（金額と割合）付きで並べる
+- 黒字か赤字かのバッジ、収入のうち使った割合のバー、支出の多い費目
+- 対象の月の明細（折りたたみ。収入は緑、支出は赤の文字）と、各画面へのリンク
+使う部品：st.metric、st.columns、st.badge、st.progress、st.page_link
+集計は B の src/spending.py（monthly_summary、category_share）を使う。
 
-今は動作確認用に、選んだデータの名前・期間・件数と、対象の月の明細だけを表示する。
+（後の作業で、自分の物価上昇率・10年後の生活費・貯金・投資の試算結果も並べる）
 """
 
+import pandas as pd
 import streamlit as st
 
-from src.constants import COL_DATE
+from src.constants import COL_AMOUNT, COL_DATE, COL_KIND, KIND_EXPENSE, KIND_INCOME
+from src.spending import category_share, monthly_summary
 from src.state import get_data_choice, get_target_month
 from src.ui import require_kakeibo
+
+# 支出の多い費目を何個出すか
+TOP_CATEGORIES = 5
+BALANCE = "収支"
 
 st.title("ホーム（今月のまとめ）")
 df = require_kakeibo()
 
 target_month = get_target_month()
-start = df[COL_DATE].min().strftime("%Y-%m-%d")
-end = df[COL_DATE].max().strftime("%Y-%m-%d")
+summary = monthly_summary(df)
+months = list(summary.index)
+pos = months.index(target_month)
+now = summary.iloc[pos]
+prev = summary.iloc[pos - 1] if pos > 0 else None
+prev_month = months[pos - 1] if pos > 0 else None
 
-st.caption("動作確認用の表示です。本番の内容（今月のまとめ）は後の作業で作ります。")
-st.markdown(f"- データ：**{get_data_choice()}**\n- 期間：{start} 〜 {end}\n- 件数：{len(df):,} 件")
+year, month = target_month.split("-")
+st.caption(f"{int(year)}年{int(month)}月のまとめ（データ：{get_data_choice()}）")
 
-st.subheader(f"{target_month} の明細")
+
+def format_diff(diff: float, base: float) -> str:
+    """前月との差を「+12,000円（+5.3%）」の形にする。
+
+    割合 = 前月との差 ÷ 前月の金額の大きさ（前月が0円のときは割合を出さない）
+    """
+    text = f"{diff:+,.0f}円"
+    if base != 0:
+        text += f"（{diff / abs(base):+.1%}）"
+    return text
+
+
+def show_metric(container, label: str, column: str) -> None:
+    """金額の st.metric を枠付きで出す。前月があれば前月との差を色付きの矢印で出す（増えると緑・減ると赤）。
+
+    Args:
+        container: 表示する場所（st.columns の1つ）
+        label: 見出し
+        column: monthly_summary の列名（収入・支出・収支）
+    """
+    diff = None if prev is None else now[column] - prev[column]
+    delta = None if diff is None else format_diff(diff, prev[column])
+    container.metric(
+        label,
+        f"{now[column]:,.0f}円",
+        delta=delta,
+        delta_description=None if prev is None else "前月との差",
+        border=True,
+    )
+
+
+# ---- 収入・支出・収支 ----
+c1, c2, c3 = st.columns(3)
+show_metric(c1, "収入", KIND_INCOME)
+show_metric(c2, "支出", KIND_EXPENSE)
+show_metric(c3, "収支（収入 − 支出）", BALANCE)
+
+if prev is None:
+    st.caption("前月のデータがないため、前月との差は出していません。")
+else:
+    st.caption(
+        f"矢印の数字は前月（{prev_month}）との差（かっこ内は前月に対する割合）です。"
+        "増えると緑、減ると赤で示します。"
+    )
+
+# ---- 黒字か赤字か・収入のうち使った割合 ----
+income = now[KIND_INCOME]
+expense = now[KIND_EXPENSE]
+balance = now[BALANCE]
+if balance > 0:
+    st.badge(f"黒字：{balance:,.0f}円 残りました", icon=":material/thumb_up:", color="green")
+elif balance < 0:
+    st.badge(f"赤字：{-balance:,.0f}円 使いすぎました", icon=":material/warning:", color="red")
+else:
+    st.badge("収入と支出が同じです", color="gray")
+
+if income > 0:
+    # 使った割合 = 支出 ÷ 収入（100%をこえたら赤字。バーは100%で止める）
+    used = expense / income
+    st.progress(min(used, 1.0), text=f"収入のうち使った割合：**{used:.0%}**")
+else:
+    st.caption("この月は収入の記録がないため、使った割合は出していません。")
+
+# ---- 支出の多い費目 ----
 month_df = df[df[COL_DATE].dt.strftime("%Y-%m") == target_month]
-st.dataframe(
-    month_df,
-    hide_index=True,
-    column_config={
-        COL_DATE: st.column_config.DateColumn(format="YYYY-MM-DD"),
-        "金額": st.column_config.NumberColumn(format="%,d 円"),
-    },
-)
+share = category_share(month_df)
+st.subheader(f"支出の多い費目（上位{TOP_CATEGORIES}つ）")
+if share.empty:
+    st.info("この月は支出の記録がありません。")
+else:
+    top = share.head(TOP_CATEGORIES)
+    st.dataframe(
+        pd.DataFrame({"金額": top["支出の合計"], "支出に占める割合": top["割合"]}),
+        column_config={
+            "金額": st.column_config.NumberColumn(format="%,d 円"),
+            "支出に占める割合": st.column_config.ProgressColumn(format="percent", min_value=0, max_value=1),
+        },
+    )
+    st.page_link("app_pages/kakeibo_analysis.py", label="家計簿の分析でくわしく見る", icon=":material/bar_chart:")
+
+# ---- 明細 ----
+# 区分と金額の文字の色（収入は緑、支出は赤。明るい画面でも暗い画面でも読める濃さ）
+KIND_COLORS = {KIND_INCOME: "#1a9e5a", KIND_EXPENSE: "#d64545"}
+
+
+def color_by_kind(row: pd.Series) -> list[str]:
+    """明細の1行について、区分と金額の列だけ区分の色にする（Styler.apply に渡す）。"""
+    css = f"color: {KIND_COLORS[row[COL_KIND]]}" if row[COL_KIND] in KIND_COLORS else ""
+    return [css if col in (COL_KIND, COL_AMOUNT) else "" for col in row.index]
+
+
+with st.expander(f"{target_month} の明細（{len(month_df):,} 件）"):
+    styled = month_df.style.apply(color_by_kind, axis=1).format(
+        {COL_DATE: lambda d: d.strftime("%Y-%m-%d"), COL_AMOUNT: "{:,} 円"}
+    )
+    st.dataframe(styled, hide_index=True)
