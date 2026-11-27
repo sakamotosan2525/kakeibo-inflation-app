@@ -28,6 +28,9 @@ selected_scenario = st.segmented_control(
     "物価上昇率のパターン",
     options=list(scenario_rates),
     default="ふつう",
+    # 選ばれているボタンをもう一度押しても選択が外れないようにする
+    # （外れると None になり、scenario_rates[None] で KeyError になっていた）
+    required=True,
     key="living_cost_scenario",
 )
 
