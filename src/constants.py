@@ -41,6 +41,20 @@ CPI_CATEGORIES = [
     "諸雑費",
 ]
 
+# ---- 収入の費目（入力画面のプルダウンの選択肢） ----
+# サンプルにあるのは 給与・賞与・アルバイト・仕送り。CSVを読み込むときは、これ以外の収入の費目も残す
+INCOME_CATEGORIES = ["給与", "賞与", "アルバイト", "仕送り", "奨学金", "その他"]
+
+# ---- 金額の範囲（入力・読み込み） ----
+AMOUNT_MIN = 1             # 1円以上の整数
+AMOUNT_MAX = 10_000_000    # 1件あたり1,000万円まで
+
+# ---- 入力画面の年月の選択肢 ----
+INPUT_MONTHS_BACK = 36     # 今月から過去36か月（3年分）
+
+# ---- 固定費CSVの列（家計簿の列から日付を除いたもの） ----
+FIXED_COST_COLUMNS = [COL_KIND, COL_CATEGORY, COL_AMOUNT, COL_MEMO]
+
 # ---- データの選択肢 ----
 DATA_STUDENT = "サンプル：大学生"
 DATA_WORKER = "サンプル：社会人"
@@ -56,6 +70,16 @@ SAMPLE_FILES = {
 # ---- CSVの文字コード ----
 # UTF-8（BOM付き）。Excelで開いても文字化けしない。
 CSV_ENCODING = "utf-8-sig"
+
+# ---- 物価上昇率のパターン（年率） ----
+# B の src/cpi.py ができるまでの仮の値。CPIを取得できないときの予備にも使う。
+# 将来の数字は予測ではなく、この前提を置いた試算として示す。
+INFLATION_PATTERNS = {
+    "低め": 0.01,
+    "ふつう": 0.02,
+    "高め": 0.03,
+}
+INFLATION_PATTERN_DEFAULT = "ふつう"
 
 # ---- 注意書き ----
 DISCLAIMER_FORECAST = "将来の数字は予測ではなく、前提を置いた試算です。"
