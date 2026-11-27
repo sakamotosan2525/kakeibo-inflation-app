@@ -20,4 +20,72 @@
 - 他人のノートブックのコードはコピーしない（移すのはそのノートブックの担当者）
 """
 
-# TODO（担当：メンバーC）：ここに関数を作る
+import matplotlib.pyplot as plt
+import matplotlib_fontja
+import pandas as pd
+
+from src.constants import KIND_EXPENSE, KIND_INCOME
+
+
+# def plot_monthly_summary(summary: pd.DataFrame) -> plt.Figure:
+#     """月ごとの収入・支出・収支を折れ線グラフにする。"""
+#     required = {KIND_INCOME, KIND_EXPENSE, "収支"}
+#     missing = required.difference(summary.columns)
+#     if missing:
+#         raise ValueError(f"月別集計に必要な列がありません：{'、'.join(sorted(missing))}")
+
+#     figure, axis = plt.subplots(figsize=(10, 5))
+#     if summary.empty:
+#         axis.text(0.5, 0.5, "表示できるデータがありません", ha="center", va="center")
+#         axis.set_axis_off()
+#         return figure
+
+#     months = [str(month) for month in summary.index]
+#     axis.plot(months, summary[KIND_INCOME], marker="o", label=KIND_INCOME)
+#     axis.plot(months, summary[KIND_EXPENSE], marker="o", label=KIND_EXPENSE)
+#     axis.plot(months, summary["収支"], marker="o", label="収支")
+#     axis.set_title("月ごとの収入・支出・収支")
+#     axis.set_xlabel("月")
+#     axis.set_ylabel("金額（円）")
+#     axis.grid(axis="y", linestyle="--", alpha=0.6)
+#     axis.legend()
+#     axis.tick_params(axis="x", rotation=45)
+#     figure.tight_layout()
+#     return figure
+
+
+def plot_category_pie(category_summary: pd.DataFrame) -> plt.Figure:
+    """費目別の支出割合を円グラフにする。"""
+    if "支出の合計" not in category_summary.columns:
+        raise ValueError("費目別集計に「支出の合計」列がありません")
+
+    figure, axis = plt.subplots(figsize=(5, 5))
+    if category_summary.empty:
+        axis.text(0.5, 0.5, "表示できる支出がありません", ha="center", va="center")
+        axis.set_axis_off()
+        return figure
+
+    amounts = category_summary["支出の合計"].fillna(0)
+    amounts = amounts.loc[amounts > 0]
+    if amounts.empty:
+        axis.text(0.5, 0.5, "表示できる支出がありません", ha="center", va="center")
+        axis.set_axis_off()
+        return figure
+
+    # 割合が小さい扇形（3%未満）は費目名と％が重なって読めないので表示しない（数字は下の表で見られる）
+    min_label_pct = 3.0
+    shares = amounts / amounts.sum() * 100  # 各費目の割合（%）＝ 費目の支出 ÷ 支出の合計 × 100
+    labels = [name if pct >= min_label_pct else "" for name, pct in shares.items()]
+
+    axis.pie(
+        amounts,
+        labels=labels,
+        autopct=lambda value: f"{value:.1f}%" if value >= min_label_pct else "",
+        textprops={"fontsize": 9},
+        startangle=90,
+        counterclock=False,
+    )
+    axis.set_title("費目別の支出割合")
+    axis.axis("equal")
+    figure.tight_layout()
+    return figure

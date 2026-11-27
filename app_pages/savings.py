@@ -5,7 +5,8 @@
 - 折りたたみ：投資の年率の内訳、過去の実際の値動きで積み立てた場合（設計書にない追加の機能）
 - 注意書き・試算の前提・出典を常に表示する
 - 家計簿がなくても使える画面なので require_kakeibo() は呼ばない
-使う関数：src/savings.py（A）、src/state.py（入力の保存）
+- 物価上昇率の3パターンは e-Stat の消費者物価指数から計算する（取れなければ予備の値と警告を出す）
+使う関数：src/savings.py（A。物価上昇率の計算は B の src/cpi.py）、src/state.py（入力の保存）
 """
 
 import matplotlib.pyplot as plt
@@ -13,7 +14,6 @@ import pandas as pd
 import streamlit as st
 
 from src import savings as sv
-from src.constants import INFLATION_PATTERNS
 from src.state import (
     KEY_SAV_DEPOSIT_PCT,
     KEY_SAV_FUND,
@@ -136,15 +136,33 @@ with right:
             **bind_widget(KEY_SAV_MANUAL_PCT, WIDGET_SAV_MANUAL_PCT),
         )
 
-    # TODO（Bの物価上昇率ができたら差し替える）：INFLATION_PATTERNS を src/cpi.py の3パターンの値にする
+    # 物価上昇率の3パターン（e-Stat の消費者物価指数から計算。取れなければ予備の値）
+    inflation = sv.load_inflation_patterns()
+    patterns = inflation["patterns"]
     st.segmented_control(
         "物価上昇率のパターン",
-        list(INFLATION_PATTERNS),
+        list(patterns),
         required=True,
-        format_func=lambda name: f"{name}（年{INFLATION_PATTERNS[name]:.0%}）",
-        **bind_widget(KEY_SAV_INFLATION, WIDGET_SAV_INFLATION, options=list(INFLATION_PATTERNS)),
+        format_func=lambda name: f"{name}（年{patterns[name]:.2%}）",
+        **bind_widget(KEY_SAV_INFLATION, WIDGET_SAV_INFLATION, options=list(patterns)),
     )
-    st.caption("物価上昇率は仮の値です（消費者物価指数の分析の結果ができたら差し替えます）。")
+    if inflation["status"] == sv.INFLATION_FETCHED:
+        first, last = inflation["years"]
+        st.caption(
+            f"消費者物価指数（総合）の{first}〜{last}年の年ごとの上昇率から、"
+            "低め＝25%分位点、ふつう＝中央値、高め＝75%分位点としています。"
+        )
+    else:
+        reason = (
+            "e-Stat のアプリケーションIDが設定されていない"
+            if inflation["status"] == sv.INFLATION_NO_KEY
+            else "e-Stat から物価のデータを取得できなかった"
+        )
+        st.warning(f"{reason}ため、2026年11月に計算しておいた物価上昇率（2016〜2025年）を使っています。")
+        if st.button("物価のデータをもう一度取得する", key="sav_retry_inflation", icon=":material/refresh:"):
+            # load_inflation_patterns は予備の値を使った結果も1日覚えてしまうので、消してから取り直す
+            sv.load_inflation_patterns.clear()
+            st.rerun()
 
 # ---- 試算 ----
 cond = get_savings_conditions()
@@ -154,7 +172,7 @@ deposit_rate = cond["deposit_rate"]
 choice = cond["rate_choice"] if rate_options else sv.RATE_MANUAL
 invest_rate = sv.resolve_invest_rate(choice, cond["manual_rate"], rate_options)
 scenario = cond["inflation_pattern"]
-inflation_rate = INFLATION_PATTERNS[scenario]
+inflation_rate = patterns[scenario]
 
 sim = sv.build_simulation(monthly_amount, deposit_rate, invest_rate, years, {scenario: inflation_rate})
 result = sv.summarize_simulation(sim, scenario)
@@ -162,7 +180,7 @@ result = sv.summarize_simulation(sim, scenario)
 # ---- 結果 ----
 st.subheader(f"{years}年後の結果（試算）")
 st.caption(
-    f"実質の価値＝今の物価で見たときの価値（物価上昇{scenario}：年{inflation_rate:.0%}）。"
+    f"実質の価値＝今の物価で見たときの価値（物価上昇{scenario}：年{inflation_rate:.2%}）。"
     "矢印の数字は元本との差（かっこ内は元本に対する割合）で、増えていれば緑、元本を下回れば赤で示します。"
 )
 
@@ -284,3 +302,7 @@ else:
         "ドル建ての価格はドル円の月末のレートで円に換算しています。"
     )
 st.caption(source)
+st.caption(
+    "物価上昇率の出典：総務省統計局「消費者物価指数」（2025年基準、全国・総合。e-Stat から取得）。"
+    "このサービスは、政府統計総合窓口(e-Stat)のAPI機能を使用していますが、サービスの内容は国によって保証されたものではありません。"
+)
