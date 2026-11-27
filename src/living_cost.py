@@ -42,7 +42,11 @@ SCENARIO_FILE = DATA_DIR / "inflation_scenarios_dummy.csv"
 
 
 def monthly_category_average(df: pd.DataFrame, months: int = 12) -> pd.Series:
-    """直近12か月の平均支出"""
+    """直近12か月（データが12か月より少ないときは、ある月数）の費目別の月平均支出を返す。
+
+    家計簿の最初の月より前は「記録がない月」なので、割る月数に入れない。
+    （例：3か月分のデータなら3で割る。最初の月から最新の月までの間に支出のない月があれば0円として数える）
+    """
     if months <= 0:
         raise ValueError("months は1以上で指定してください。")
 
@@ -51,6 +55,9 @@ def monthly_category_average(df: pd.DataFrame, months: int = 12) -> pd.Series:
         return pd.Series(0.0, index=CPI_CATEGORIES, name="月平均")
 
     latest = expenses[COL_DATE].max().to_period("M")
+    first = df[COL_DATE].min().to_period("M")   # 家計簿の最初の月（収入の行も含める）
+    # 割る月数 = 最初の月から最新の月までの月数（12か月より多ければ12か月）
+    months = min(months, (latest - first).n + 1)
     periods = pd.period_range(end=latest, periods=months, freq="M")
     expenses["_month"] = expenses[COL_DATE].dt.to_period("M")
     monthly = (
