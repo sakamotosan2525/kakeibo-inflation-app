@@ -14,7 +14,7 @@ import pandas as pd
 import streamlit as st
 
 from src.spending import calc_category_comparison, category_share, monthly_summary
-# from src.spending_charts import plot_category_pie  # メンバーCの円グラフ関数をここでimport
+from src.spending_charts import plot_category_pie  # メンバーCの円グラフ関数をここでimport
 from src.ui import require_kakeibo
 
 # プラス・マイナスの色（ホーム・貯金と投資の試算と同じ：増える・黒字は緑、減る・赤字は赤）
@@ -76,8 +76,8 @@ st.subheader("費目別の支出割合")
 share = category_share(df)
 
 # 円グラフ（メンバーCの関数を st.pyplot で描画）
-# fig = plot_category_pie(share)
-# st.pyplot(fig)
+fig = plot_category_pie(share)
+st.pyplot(fig)
 
 st.dataframe(
     share.style.format({
