@@ -103,7 +103,7 @@ def search_estat(app_id, keyword, limit=20):
     )
 
 
-def fetch_estat(app_id, stats_data_id, category_codes=None, limit=100):
+def fetch_estat(app_id, stats_data_id, category_codes=None, limit=10000):
     """e-Statから指定した統計表のデータを取得する。
 
     Args:
@@ -249,3 +249,105 @@ def annual_rate_table(cpi_df):
     return df.sort_values(
         ["年月", "費目"]
     ).reset_index(drop=True)
+
+def yearly_rate_table(cpi_df, n_years=10):
+    """月次CPIから年平均の物価上昇率（小数）を計算する。"""
+
+    df = cpi_df.copy()
+    df["年月"] = pd.to_datetime(df["年月"])
+
+    # 年月を行、費目を列とする表に変換
+    monthly = df.pivot(
+        index="年月",
+        columns="費目",
+        values="CPI指数",
+    ).sort_index()
+
+    # 年ごとの平均CPIとデータ件数を計算
+    annual = monthly.groupby(monthly.index.year).mean()
+    counts = monthly.groupby(monthly.index.year).count()
+
+    # 12か月分そろっていない費目は計算対象外
+    annual = annual.where(counts == 12)
+
+    # 年の欠落があっても前年と正しく比較する
+    if annual.empty:
+        return annual
+
+    annual = annual.reindex(
+        range(annual.index.min(), annual.index.max() + 1)
+    )
+
+    # 前年の年間平均CPIと比較する
+    rate = annual / annual.shift(1) - 1
+
+    return rate.dropna(how="all").tail(n_years)
+
+def scenario_rates(total_rate, quantiles=None):
+    """過去の年間物価上昇率から3パターンを算出する。"""
+    from src.constants import INFLATION_PATTERNS
+
+    # 分位点の初期設定
+    if quantiles is None:
+        quantiles = {
+            "低め": 0.25,
+            "ふつう": 0.50,
+            "高め": 0.75,
+        }
+
+    # 欠損値を除外する
+    s = total_rate.dropna()
+
+    # データがない場合は予備の設定値を使う
+    if s.empty:
+        return INFLATION_PATTERNS.copy()
+
+    # 各分位点の物価上昇率を計算する
+    return {
+        name: float(s.quantile(q))
+        for name, q in quantiles.items()
+    }
+
+def item_median_rates(annual_rate):
+    """費目別の年間物価上昇率の中央値を計算する。"""
+
+    # 総合を除き、費目別の中央値を計算する
+    rates = annual_rate.drop(
+        columns="総合",
+        errors="ignore",
+    ).median()
+
+    # CPIの10大費目に限定する
+    return rates.reindex(CPI_CATEGORIES)
+
+def personal_inflation_rate(share, item_rates):
+    """個人の支出割合を使って物価上昇率を計算する。"""
+
+    # 支出割合と費目別上昇率を対応させる
+    detail = pd.DataFrame({
+        "支出割合": share,
+        "費目別の上昇率": item_rates,
+    }).dropna()
+
+    # 支出がある費目だけを対象にする
+    detail = detail[detail["支出割合"] > 0].copy()
+
+    # 計算できる支出データがない場合
+    if detail.empty:
+        detail["影響（割合×上昇率）"] = 0.0
+        return float("nan"), detail
+
+    # 支出割合の合計が1になるように調整する
+    detail["支出割合"] = (
+        detail["支出割合"] / detail["支出割合"].sum()
+    )
+
+    # 費目ごとの物価上昇への影響を計算する
+    detail["影響（割合×上昇率）"] = (
+        detail["支出割合"] * detail["費目別の上昇率"]
+    )
+
+    # 個人の物価上昇率を計算する
+    rate = float(detail["影響（割合×上昇率）"].sum())
+
+    return rate, detail
