@@ -1,3 +1,5 @@
+"""世帯人数の変化（優先順位2）（担当：織井）"""
+
 """将来の生活費（担当：メンバーC。世帯人数の変化はメンバーD）。
 
 作る内容
@@ -6,11 +8,18 @@
 - 費目別の内訳
 - 優先順位2：世帯人数の変化（メンバーD、src/household.py）
 使う部品：st.segmented_control、st.multiselect、st.pyplot、st.metric、st.dataframe
-使う関数：src/living_cost.py（C）、src/cpi.py（B）
+使う関数：src/living_cost.py（C）、src/cpi.py（B）、src/household.py（D）
 """
 
+import pandas as pd
 import streamlit as st
 
+from src.household import (
+    HOUSEHOLD_SOURCE_TEXT,
+    calculate_household_forecast,
+    get_child_stage_options,
+    plot_household_comparison,
+)
 from src.living_cost import (
     calculate_living_costs,
     load_scenario_rates,
@@ -61,5 +70,144 @@ for column, (period, row) in zip(metric_columns, costs.iterrows()):
 
 st.subheader("今・将来の月間生活費")
 st.pyplot(plot_living_costs(costs), width="content")
+
+# --- ここから追加（優先順位2：世帯人数の変化（メンバーD）） ---
+st.divider()
+st.subheader("家族構成の変化による将来予測（大人・子供・犬・猫）")
+
+# 1段目：大人人数と何年後
+col1, col2, col3 = st.columns(3)
+with col1:
+    current_adults = st.selectbox(
+        "現在の大人の人数",
+        options=[1, 2, 3, 4],
+        index=0,
+        format_func=lambda x: f"{x}人" if x < 4 else "4人以上",
+        key="household_current_adults",
+    )
+with col2:
+    target_adults = st.selectbox(
+        "将来の大人の人数",
+        options=[1, 2, 3, 4],
+        index=1,
+        format_func=lambda x: f"{x}人" if x < 4 else "4人以上",
+        key="household_target_adults",
+    )
+with col3:
+    years_ahead = st.slider(
+        "何年後",
+        min_value=1,
+        max_value=30,
+        value=5,
+        format="%d年後",
+        key="household_years_ahead",
+    )
+
+# 2段目：増える子供・犬・猫
+p_col1, p_col2, p_col3 = st.columns(3)
+with p_col1:
+    added_children_count = st.number_input(
+        "子供",
+        min_value=0,
+        max_value=4,
+        value=0,
+        step=1,
+        key="household_children_count",
+    )
+with p_col2:
+    dog_count = st.number_input(
+        "犬",
+        min_value=0,
+        max_value=5,
+        value=0,
+        step=1,
+        key="household_dog_count",
+    )
+with p_col3:
+    cat_count = st.number_input(
+        "猫",
+        min_value=0,
+        max_value=5,
+        value=0,
+        step=1,
+        key="household_cat_count",
+    )
+
+# 子どもの人数が1人以上なら、一人ひとりのライフステージを選択させる
+child_stages: list[str] = []
+if added_children_count > 0:
+    stage_options = get_child_stage_options()
+    child_cols = st.columns(int(added_children_count))
+    for i, c_col in enumerate(child_cols):
+        with c_col:
+            selected_stage = st.selectbox(
+                f"{i + 1}人目のライフステージ（{years_ahead}年後時点）",
+                options=stage_options,
+                index=min(i + 3, len(stage_options) - 1),
+                key=f"household_child_stage_{i}",
+            )
+            child_stages.append(selected_stage)
+
+# 上部で選択された物価上昇率パターンと連動
+selected_rate = scenario_rates[selected_scenario]
+include_inflation = st.checkbox(
+    f"経過年数分の物価上昇率（{selected_scenario}：年{selected_rate:.1%}）も反映する",
+    value=True,
+    key="household_include_inflation",
+)
+inflation_rate = selected_rate if include_inflation else 0.0
+
+forecast_df, future_col = calculate_household_forecast(
+    current_monthly=monthly_costs.loc[selected_categories],
+    current_adults=current_adults,
+    target_adults=target_adults,
+    child_stages=child_stages,
+    dog_count=int(dog_count),
+    cat_count=int(cat_count),
+    years_ahead=years_ahead,
+    annual_inflation_rate=inflation_rate,
+)
+
+# 合計の比較メトリクス
+current_total = forecast_df["現在（1か月平均）"].sum()
+future_total = forecast_df[future_col].sum()
+diff_total = future_total - current_total
+
+m_col1, m_col2, m_col3 = st.columns(3)
+m_col1.metric("現在の月間合計", f"{current_total:,.0f}円")
+m_col2.metric(
+    f"{years_ahead}年後の予測合計",
+    f"{future_total:,.0f}円",
+    delta=f"{diff_total:+,.0f}円",
+    delta_color="inverse",
+)
+m_col3.metric("年間支出の差額目安", f"{diff_total * 12:+,.0f}円/年")
+
+# 比較表
+st.dataframe(
+    forecast_df.style.format({
+        "現在（1か月平均）": "{:,.0f}円",
+        "大人変化後ベース": "{:,.0f}円",
+        "子供増分": "{:+,.0f}円",
+        "ペット増分": "{:+,.0f}円",
+        future_col: "{:,.0f}円",
+        "増減額": "{:+,.0f}円",
+        "増減率": lambda x: "-" if pd.isna(x) else f"{x:+.1f}%",
+    }),
+    use_container_width=True,
+    hide_index=True,
+)
+
+# 比較棒グラフ（大人ベース＋子供増分＋ペット増分の3段積み上げ）
+st.pyplot(plot_household_comparison(forecast_df, future_col), use_container_width=True)
+
+st.caption(
+    f"※ 出典：{HOUSEHOLD_SOURCE_TEXT}\n"
+    "※ 幼稚園〜高校の「教育」は文部科学省「令和5年度 子供の学習費調査」の公表年額を12で割った実数、"
+    "犬・猫の「食料」はペットフード協会「令和7年 全国犬猫飼育実態調査」のフード代公表実数を使用し、"
+    "同調査の支出総額（犬 16,030円/月・猫 9,998円/月）の残額を「家具・家事用品」「保健医療」「教養娯楽」「諸雑費」へ配分しています"
+    "（別途「光熱・水道」に冷暖房等の目安を加算）。\n"
+    "※ 子どもの教育以外の生活費増分および大学教育費は、国立成育医療研究センターの調査等をもとに設定した試算用の目安値です。"
+)
 
 show_disclaimer()
