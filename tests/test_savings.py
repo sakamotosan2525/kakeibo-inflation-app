@@ -56,6 +56,21 @@ def fake_fetch(ticker: str, years: int) -> pd.DataFrame:
     return make_daily()
 
 
+# 偽の年ごとの物価上昇率（25%・50%・75%分位点が 1%・2%・3% になる）
+FAKE_CPI_RATES = pd.Series([0.0, 0.01, 0.02, 0.03, 0.04], index=[2021, 2022, 2023, 2024, 2025])
+
+
+@pytest.fixture(autouse=True)
+def fake_estat(monkeypatch):
+    """全部のテストで e-Stat に通信しないようにする（アプリケーションIDがあることにして、偽の物価上昇率を返す）。
+
+    物価上昇率の3パターンは 低め1%・ふつう2%・高め3% になる。
+    IDがないときや取得に失敗するときのテストでは、テストの中でもう一度差し替える。
+    """
+    monkeypatch.setattr(sv, "get_secret", lambda name: "dummy-app-id")
+    monkeypatch.setattr(sv, "_fetch_cpi_total_rates", lambda app_id: FAKE_CPI_RATES)
+
+
 def failing_fetch(ticker: str, years: int) -> pd.DataFrame:
     """_fetch_from_yahoo の代わり（いつも取得に失敗する）。"""
     raise ConnectionError("テスト：取得できない")
@@ -221,6 +236,47 @@ def clear_cache():
     st.cache_data.clear()
     yield
     st.cache_data.clear()
+
+
+# ---------------------------------------------------------------------
+# 物価上昇率の3パターン（load_inflation_patterns）
+# ---------------------------------------------------------------------
+
+def test_inflation_patterns_from_estat(clear_cache):
+    """取得できるとき：年ごとの物価上昇率の 25%・50%・75% 分位点が 低め・ふつう・高め になる。"""
+    result = sv.load_inflation_patterns()
+    assert result["status"] == sv.INFLATION_FETCHED
+    assert list(result["patterns"]) == list(sv.INFLATION_PATTERNS)   # 名前と順番は予備の値と同じ
+    assert result["patterns"]["低め"] == pytest.approx(0.01)
+    assert result["patterns"]["ふつう"] == pytest.approx(0.02)
+    assert result["patterns"]["高め"] == pytest.approx(0.03)
+    assert result["years"] == (2021, 2025)
+
+
+def test_inflation_patterns_no_key(monkeypatch, clear_cache):
+    """アプリケーションIDがないとき：予備の値（INFLATION_PATTERNS）を使い、e-Stat には取りに行かない。"""
+    monkeypatch.setattr(sv, "get_secret", lambda name: "")
+
+    def must_not_fetch(app_id):
+        raise AssertionError("IDがないのに取得しようとした")
+
+    monkeypatch.setattr(sv, "_fetch_cpi_total_rates", must_not_fetch)
+    result = sv.load_inflation_patterns()
+    assert result["status"] == sv.INFLATION_NO_KEY
+    assert result["patterns"] == sv.INFLATION_PATTERNS
+    assert result["years"] is None
+
+
+@pytest.mark.parametrize("fetch", [
+    lambda app_id: (_ for _ in ()).throw(RuntimeError("e-Stat APIエラー")),   # 取得に失敗する
+    lambda app_id: pd.Series(dtype=float),                                    # データが空
+])
+def test_inflation_patterns_fetch_fails(monkeypatch, clear_cache, fetch):
+    """取得できない・データが空のとき：例外を出さず、予備の値を使う。"""
+    monkeypatch.setattr(sv, "_fetch_cpi_total_rates", fetch)
+    result = sv.load_inflation_patterns()
+    assert result["status"] == sv.INFLATION_FAILED
+    assert result["patterns"] == sv.INFLATION_PATTERNS
 
 
 def open_savings_page() -> AppTest:
@@ -396,3 +452,27 @@ def test_page_switch_fund(tmp_path, monkeypatch, clear_cache):
     at.segmented_control(key=WIDGET_SAV_FUND).set_value(sv.FUND_SP500).run()
     assert not at.exception
     assert "SPY" in " ".join(c.value for c in at.caption)
+
+
+def test_page_inflation_from_estat(tmp_path, monkeypatch, clear_cache):
+    """物価上昇率を e-Stat から計算できたとき：3パターンの値と期間・出典が出て、警告は出ない。"""
+    monkeypatch.setattr(sv, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(sv, "_fetch_from_yahoo", fake_fetch)
+    at = open_savings_page()
+    assert not at.exception
+    assert not at.warning
+    captions = " ".join(c.value for c in at.caption)
+    assert "2021〜2025年" in captions
+    assert "e-Stat" in captions
+
+
+def test_page_inflation_no_key_shows_warning(tmp_path, monkeypatch, clear_cache):
+    """アプリケーションIDがないとき：止まらずに予備の値で試算し、警告と取り直しのボタンを出す。"""
+    monkeypatch.setattr(sv, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(sv, "_fetch_from_yahoo", fake_fetch)
+    monkeypatch.setattr(sv, "get_secret", lambda name: "")
+    at = open_savings_page()
+    assert not at.exception
+    assert "アプリケーションIDが設定されていない" in at.warning[0].value
+    assert len(at.metric) == 6
+    assert any(b.label == "物価のデータをもう一度取得する" for b in at.button)

@@ -5,7 +5,8 @@
 
 このファイルの中身
 1. 定数（銘柄、試算の初期値、入力できる範囲）
-2. データの取得：load_price_data、load_market_data（yfinance → data/cache/ に保存）
+2. データの取得：load_price_data、load_market_data（yfinance → data/cache/ に保存）、
+   load_inflation_patterns（物価上昇率の3パターン。e-Stat の消費者物価指数から B の src/cpi.py で計算）
 3. 計算：to_monthly_jpy、calc_cagr、cagr_table、invest_rate_options、resolve_invest_rate、
    monthly_rate、simulate_savings、to_real_value、build_simulation、summarize_simulation、
    backtest_dca、below_principal_periods、summarize_backtest
@@ -40,7 +41,9 @@ import pandas as pd
 import streamlit as st
 import yfinance as yf
 
-from src.constants import CACHE_DIR
+from src.constants import CACHE_DIR, INFLATION_PATTERNS
+from src.cpi import CPI_STATS_DATA_ID, fetch_estat, make_cpi_table, scenario_rates, yearly_rate_table
+from src.settings import ESTAT_APP_ID, get_secret
 
 # =====================================================================
 # 1. 定数
@@ -106,6 +109,13 @@ STATUS_STALE = "stale"       # 取得できなかったので、古い保存済�
 STATUS_NONE = "none"         # 取得できず、保存済みのデータもない
 # 悪さの順（2つのデータの状態をまとめるときに、悪いほうを選ぶため）
 _STATUS_ORDER = [STATUS_CACHED, STATUS_FETCHED, STATUS_STALE, STATUS_NONE]
+
+# ---- 物価上昇率の3パターンの状態（load_inflation_patterns の戻り値） ----
+INFLATION_FETCHED = "fetched"   # e-Stat の消費者物価指数から計算した
+INFLATION_NO_KEY = "no_key"     # e-Stat のアプリケーションIDがないので、予備の値を使った
+INFLATION_FAILED = "failed"     # 取得・計算できなかったので、予備の値を使った
+CPI_TOTAL = "総合"              # 3パターンの計算に使う費目（消費者物価指数の総合）
+CPI_TOTAL_CODE = "0001"         # e-Stat の総合の分類コード
 
 # ---- グラフの色：貯金＝青系、投資＝オレンジ系、元本＝灰色 ----
 COLOR_SAVING = "#1f77b4"
@@ -247,6 +257,56 @@ def load_market_data(fund: str = DEFAULT_FUND) -> dict:
     if len(monthly) < 2:   # 年率を計算できない（2か月以上必要）
         return {"monthly": None, "status": STATUS_NONE, "data_until": None}
     return {"monthly": monthly, "status": status, "data_until": data_until}
+
+
+def _fetch_cpi_total_rates(app_id: str) -> pd.Series:
+    """e-Stat から消費者物価指数の総合を取得し、年ごとの物価上昇率（小数）を返す（通信する部分）。
+
+    取得と計算は B の src/cpi.py の関数（fetch_estat・make_cpi_table・yearly_rate_table）を使う。
+    テストでは、この関数を monkeypatch で差し替えて、ネットにつながずに動かす。
+
+    Returns:
+        index は年（直近10年）、値はその年の物価上昇率（年平均の指数の前年比）
+    """
+    result = fetch_estat(app_id, CPI_STATS_DATA_ID, [CPI_TOTAL_CODE])
+    yearly = yearly_rate_table(make_cpi_table(result))
+    if CPI_TOTAL not in yearly.columns:
+        raise ValueError("消費者物価指数の総合のデータがありません")
+    return yearly[CPI_TOTAL].dropna()
+
+
+@st.cache_data(ttl=60 * 60 * 24, show_spinner="物価のデータを読み込んでいます…")
+def load_inflation_patterns() -> dict:
+    """物価上昇率の3パターン（低め・ふつう・高め）を、e-Stat の消費者物価指数から計算して返す（画面から呼ぶ入口）。
+
+    3パターン = 直近10年の年ごとの物価上昇率（総合）の 25%・50%（中央値）・75% の分位点（B の scenario_rates）。
+    アプリケーションIDがないときや取得できないときは、src/constants.py の INFLATION_PATTERNS（予備の値）を使う。
+    @st.cache_data で1日（ttl）結果を覚えるので、画面を動かすたびに e-Stat へ取りに行かない。
+
+    Returns:
+        {"patterns": {"低め": 0.001, "ふつう": 0.0073, "高め": 0.0269} のような辞書,
+         "status": INFLATION_FETCHED / INFLATION_NO_KEY / INFLATION_FAILED,
+         "years": 計算に使った年の範囲 (最初の年, 最後の年)（予備の値のときは None）}
+    """
+    fallback = {"patterns": INFLATION_PATTERNS.copy(), "years": None}
+    app_id = get_secret(ESTAT_APP_ID)
+    if not app_id:
+        return {**fallback, "status": INFLATION_NO_KEY}
+    # 通信エラー・e-Stat のエラー・データの形の違いなど、いろいろな例外が出るので、まとめて受ける
+    try:
+        rates = _fetch_cpi_total_rates(app_id)
+    except Exception:
+        return {**fallback, "status": INFLATION_FAILED}
+    if rates.empty:
+        return {**fallback, "status": INFLATION_FAILED}
+    # 3パターンの名前と順番は予備の値（INFLATION_PATTERNS）にそろえる
+    patterns = scenario_rates(rates)
+    patterns = {name: patterns[name] for name in INFLATION_PATTERNS}
+    return {
+        "patterns": patterns,
+        "status": INFLATION_FETCHED,
+        "years": (int(rates.index.min()), int(rates.index.max())),
+    }
 
 
 # =====================================================================
