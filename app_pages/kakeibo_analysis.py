@@ -10,6 +10,7 @@
 """
 
 import altair as alt
+import matplotlib.pyplot as plt
 import pandas as pd
 import streamlit as st
 
@@ -77,7 +78,8 @@ share = category_share(df)
 
 # 円グラフ（メンバーCの関数を st.pyplot で描画）
 fig = plot_category_pie(share)
-st.pyplot(fig)
+st.pyplot(fig, width="content")  # 画面いっぱいに広げず、図の大きさのまま表示する
+plt.close(fig)  # 描いた図を閉じる（閉じないと画面を開き直すたびに図がたまってメモリを使う）
 
 st.dataframe(
     share.style.format({
