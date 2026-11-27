@@ -59,7 +59,7 @@ def plot_category_pie(category_summary: pd.DataFrame) -> plt.Figure:
     if "支出の合計" not in category_summary.columns:
         raise ValueError("費目別集計に「支出の合計」列がありません")
 
-    figure, axis = plt.subplots(figsize=(7, 7))
+    figure, axis = plt.subplots(figsize=(5, 5))
     if category_summary.empty:
         axis.text(0.5, 0.5, "表示できる支出がありません", ha="center", va="center")
         axis.set_axis_off()
@@ -72,10 +72,16 @@ def plot_category_pie(category_summary: pd.DataFrame) -> plt.Figure:
         axis.set_axis_off()
         return figure
 
+    # 割合が小さい扇形（3%未満）は費目名と％が重なって読めないので表示しない（数字は下の表で見られる）
+    min_label_pct = 3.0
+    shares = amounts / amounts.sum() * 100  # 各費目の割合（%）＝ 費目の支出 ÷ 支出の合計 × 100
+    labels = [name if pct >= min_label_pct else "" for name, pct in shares.items()]
+
     axis.pie(
         amounts,
-        labels=amounts.index,
-        autopct=lambda value: f"{value:.1f}%",
+        labels=labels,
+        autopct=lambda value: f"{value:.1f}%" if value >= min_label_pct else "",
+        textprops={"fontsize": 9},
         startangle=90,
         counterclock=False,
     )
