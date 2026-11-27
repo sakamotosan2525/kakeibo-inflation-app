@@ -84,16 +84,17 @@ st.markdown("""
 """)
 
 fallback_text = "、".join(
-    f"{name}：年{rate:.0%}"
+    f"{name}：年{rate:.2%}"
     for name, rate in INFLATION_PATTERNS.items()
 )
 
 st.caption(
-    f"貯金・投資の試算では現在、仮の値"
-    f"（{fallback_text}）を使用しています。"
-    "これらはCPIデータを取得できない場合の予備の値でもあります。"
+    "将来の生活費と貯金・投資の試算では、"
+    "e-StatのCPIから計算した物価上昇率を使用します。"
+    "APIキーが未設定の場合やデータを取得できない場合は、"
+    "2016〜2025年のCPIから計算済みの予備の値"
+    f"（{fallback_text}）を使用します。"
 )
-
 st.subheader("自分の物価上昇率")
 
 st.markdown("""
