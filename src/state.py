@@ -235,6 +235,15 @@ def get_target_month() -> str | None:
     return st.session_state[KEY_TARGET_MONTH]
 
 
+def set_target_month(month: str | None) -> None:
+    """サイドバーの対象の月を変える（保存・読み込みのあとに、その月を見られるようにするため）。
+
+    サイドバーは画面より先に描かれるので、変えたあとは st.rerun() で描き直す。
+    データにない月を入れても、main.py が最新の月に直す。
+    """
+    st.session_state[KEY_TARGET_MONTH] = month
+
+
 def available_months(df: pd.DataFrame | None) -> list[str]:
     """家計簿にある月の一覧を "YYYY-MM" の文字列で、古い順に返す。"""
     return months_in(df)

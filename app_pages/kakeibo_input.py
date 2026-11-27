@@ -60,6 +60,7 @@ from src.state import (
     reset_editors,
     set_fixed_costs,
     set_message,
+    set_target_month,
     set_user_kakeibo,
     use_user_data,
 )
@@ -75,6 +76,9 @@ KEY_LOAD_KAKEIBO = "load_kakeibo"
 KEY_DOWNLOAD_FIXED = "download_fixed"
 KEY_UPLOAD_FIXED = "upload_fixed"
 KEY_LOAD_FIXED = "load_fixed"
+# タブにも key を付ける。保存・読み込みのあとに描き直しても、選んでいたタブのままにするため
+# （key がないと、上にお知らせが増えたときにタブが作り直され、最初のタブに戻ってしまう）
+KEY_INPUT_TABS = "input_tabs"
 
 MODE_HELP = "上書き：その月の今までの内容を消して、新しい内容に置きかえます。追加：今までの内容を残して足します。"
 
@@ -90,12 +94,21 @@ def skipped_text(skipped: dict[str, int]) -> str:
     return f"{sum(skipped.values())}行を読み飛ばしました（{detail}）。"
 
 
-def finish(message: str) -> None:
+def finish(message: str, target_month: str | None = None) -> None:
     """保存・読み込みのあとの共通の処理：使うデータを自分のデータにし、お知らせを入れて描き直す。
 
     サイドバーは画面より先に描かれるので、st.rerun() で描き直してサイドバーにも反映する。
+
+    Args:
+        message: 描き直したあとに出すお知らせ
+        target_month: サイドバーの対象の月にする年月（"YYYY-MM"）。
+            省略すると自分のデータの一番新しい月にする
     """
     use_user_data()
+    if target_month is None:
+        user_months = months_in(get_user_kakeibo())
+        target_month = user_months[-1] if user_months else None
+    set_target_month(target_month)
     set_message(message)
     st.rerun()
 
@@ -142,7 +155,9 @@ user_df = get_user_kakeibo()
 fixed = get_fixed_costs()
 version = get_editor_version()
 
-tab_month, tab_fixed, tab_csv = st.tabs(["1か月分の入力", "固定費の登録", "CSVで保存・読み込み"])
+tab_month, tab_fixed, tab_csv = st.tabs(
+    ["1か月分の入力", "固定費の登録", "CSVで保存・読み込み"], key=KEY_INPUT_TABS, on_change="rerun"
+)
 
 # =====================================================================
 # 1か月分のまとめ入力
@@ -207,7 +222,7 @@ with tab_month:
             text = f"{label}の{len(rows)}件を「自分のデータ」に保存しました（{mode}）。"
             if skipped:
                 text += skipped_text(skipped)
-            finish(text + "閉じる前に「CSVで保存・読み込み」からダウンロードしてください。")
+            finish(text + "閉じる前に「CSVで保存・読み込み」からダウンロードしてください。", month)
 
     if has_month:
         # その月のデータがもうあるときは自動で入れず、ボタンを押したときだけ固定費を足す
@@ -218,7 +233,7 @@ with tab_month:
                 new_df, added, dup = add_fixed_costs(user_df, fixed, month)
                 if added:
                     set_user_kakeibo(new_df)
-                    finish(f"{label}に固定費を{added}件足しました（{dup}件は同じ行があったので足しませんでした）。")
+                    finish(f"{label}に固定費を{added}件足しました（{dup}件は同じ行があったので足しませんでした）。", month)
                 else:
                     st.info(f"同じ行がもうあるので、足す固定費はありません（{dup}件）。")
 
@@ -280,7 +295,11 @@ with tab_fixed:
         else:
             if fixed_result.skipped:
                 st.warning(skipped_text(fixed_result.skipped))
-            st.write(f"固定費 {len(fixed_result.df)}件")
+            if fixed_result.df.empty:
+                st.error("読み込める行がありません。")
+            else:
+                st.success(f"CSVを確認しました。固定費 {len(fixed_result.df)}件を読み込めます。"
+                           "「この固定費を読み込む」を押すと反映します。")
             # 画面が動き直すたびに読み込まないように、ボタンを押したときだけ反映する
             if st.button("この固定費を読み込む", key=KEY_LOAD_FIXED, disabled=fixed_result.df.empty):
                 set_fixed_costs(fixed_result.df, unsaved=False)
@@ -331,9 +350,10 @@ with tab_csv:
                 st.error("読み込める行がありません。")
             else:
                 new_months = months_in(result.df)
-                st.write(
-                    f"{len(result.df)}件（{month_label(new_months[0])}〜{month_label(new_months[-1])}、"
-                    f"{len(new_months)}か月分）"
+                st.success(
+                    f"CSVを確認しました。{len(result.df)}件（{month_label(new_months[0])}〜"
+                    f"{month_label(new_months[-1])}、{len(new_months)}か月分）を読み込めます。"
+                    "「読み込む」を押すと「自分のデータ」に入ります。"
                 )
                 upload_mode = MERGE_APPEND
                 overlap = sorted(set(new_months) & set(months_in(user_df)))
