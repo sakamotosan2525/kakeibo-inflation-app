@@ -1,7 +1,7 @@
 """将来の生活費（担当：メンバーC）。
 
 移す元のノートブック：notebooks/living_cost_forecast.ipynb
-作る予定の関数：
+関数：
 - 直近12か月の平均支出（費目別）
 - 物価上昇率のパターン（低め・ふつう・高め）から、今・5年後・10年後の生活費を計算する
 - 今・5年後・10年後の生活費の棒グラフ、費目別の内訳
@@ -21,7 +21,6 @@
 - 他人のノートブックのコードはコピーしない（移すのはそのノートブックの担当者）
 """
 
-# TODO（担当：メンバーC）：ここに関数を作る
 from collections.abc import Iterable, Mapping
 
 import matplotlib.pyplot as plt

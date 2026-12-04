@@ -19,9 +19,9 @@
 | 入口・共通のサイドバー | `main.py` | A | `src/state.py`、`src/ui.py` |
 | ホーム（今月のまとめ） | `app_pages/home.py` | A | 各画面の関数 |
 | 家計簿の入力 | `app_pages/kakeibo_input.py` | A（明細CSVの取り込みはC） | `src/data_io.py`、`src/statement_import.py` |
-| 家計簿の分析 | `app_pages/kakeibo_analysis.py` | B（集計）・C（グラフ）、提案はD | `src/spending.py`、`src/spending_charts.py`、`src/advice.py` |
+| 家計簿の分析 | `app_pages/kakeibo_analysis.py` | B（集計）・C（グラフ） | `src/spending.py`、`src/spending_charts.py` |
 | 自分の物価上昇率 | `app_pages/my_inflation.py` | B | `src/cpi.py` |
-| 将来の生活費 | `app_pages/living_cost.py` | C（世帯人数の変化はD） | `src/living_cost.py`、`src/household.py` |
+| 将来の生活費 | `app_pages/living_cost.py` | C（家族構成の変化はD） | `src/living_cost.py`、`src/household.py` |
 | 貯金・投資の試算 | `app_pages/savings.py` | A | `src/savings.py` |
 | 使い方・出典 | `app_pages/guide.py` | B | － |
 
@@ -40,8 +40,7 @@
 | `spending_charts.py` | C | 収支の折れ線グラフ、費目の円グラフ | `living_cost_forecast.ipynb` |
 | `living_cost.py` | C | 今・5年後・10年後の生活費 | `living_cost_forecast.ipynb` |
 | `statement_import.py` | C（優先順位2） | 銀行・カードの明細CSVの取り込み | － |
-| `household.py` | D（優先順位2） | 世帯人数の変化 | － |
-| `advice.py` | D（優先順位3） | 節約の提案 | － |
+| `household.py` | D | 家族構成（大人・子供・犬・猫）の変化による生活費の試算 | － |
 | `tests/test_pages.py` | D（ひな形はA） | 全画面が例外なく動くかの確認、例外対応のテスト | － |
 
 ## ノートブック（データ分析。これまでどおり `.ipynb` のまま残す）
