@@ -7,6 +7,12 @@
 import sys
 from pathlib import Path
 
+import matplotlib
+
+# グラフは画面に出さない Agg で描く。Windows の既定の Tk で図を作ったあと、
+# AppTest（別のスレッドで画面を動かす）でグラフを描くと pytest ごと落ちるため
+matplotlib.use("Agg")
+
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
