@@ -15,6 +15,7 @@ import streamlit as st
 
 from src.spending import calc_category_comparison, category_share, monthly_summary
 from src.spending_charts import plot_category_pie  # メンバーCの円グラフ関数をここでimport
+from src.state import get_target_month
 from src.ui import require_kakeibo
 
 # 色（ホーム・将来の生活費・貯金と投資の試算と同じ）：家計にとって良い変化は緑、悪い変化は赤
@@ -92,7 +93,13 @@ st.dataframe(
 
 # --- 3. 前月比・前年同月比の表（タブで切り替え） ---
 st.subheader("費目別の前月比・前年同月比")
-target_ym = st.selectbox("対象年月", options=months, index=len(months) - 1)
+# 比べる月は、ホームと同じくサイドバーの「対象の月」を使う
+# （以前はこの画面だけ別の「対象年月」の選択欄があり、月を選ぶ欄が2つあった）
+target_ym = get_target_month()
+if target_ym not in months:
+    target_ym = months[-1]
+year, month = target_ym.split("-")
+st.caption(f"サイドバーで選んだ対象の月（{year}年{int(month)}月）を、前月・前年同月と比べます。")
 comp_df, mom_status, yoy_status = calc_category_comparison(df, target_ym)
 
 
