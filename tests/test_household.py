@@ -34,6 +34,8 @@ def forecast(**kwargs):
         cat_count=0,
         years_ahead=5,
         annual_inflation_rate=0.0,
+        # e-Stat に取りに行かないよう、予備の目安係数を渡す
+        adult_multipliers=DEFAULT_ADULT_MULTIPLIERS,
     )
     params.update(kwargs)
     df, col = calculate_household_forecast(**params)
@@ -99,5 +101,8 @@ def test_all_stages_can_be_used():
 
 def test_plot_returns_figure():
     """グラフの関数は Figure を返す。"""
-    df, col = calculate_household_forecast(CURRENT, 1, 2, ["赤ちゃん期（0〜2歳）"], 1, 1, 5, 0.02)
+    df, col = calculate_household_forecast(
+        CURRENT, 1, 2, ["赤ちゃん期（0〜2歳）"], 1, 1, 5, 0.02,
+        adult_multipliers=DEFAULT_ADULT_MULTIPLIERS,
+    )
     assert isinstance(plot_household_comparison(df, col), Figure)

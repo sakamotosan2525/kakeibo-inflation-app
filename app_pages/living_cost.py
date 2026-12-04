@@ -16,8 +16,12 @@ import streamlit as st
 from src.constants import INFLATION_PATTERN_DEFAULT
 from src.household import (
     HOUSEHOLD_SOURCE_TEXT,
+    HOUSEHOLD_STATUS_CACHED,
+    HOUSEHOLD_STATUS_FETCHED,
+    HOUSEHOLD_STATUS_NO_KEY,
     calculate_household_forecast,
     get_child_stage_options,
+    load_adult_multipliers,
     plot_household_comparison,
 )
 from src.living_cost import (
@@ -111,14 +115,33 @@ st.pyplot(plot_living_costs(costs), width="content")
 st.divider()
 st.subheader("家族構成が変わったときの生活費の試算（大人・子供・犬・猫）")
 
-# 1段目：大人人数と何年後
+# e-Stat API から総務省「家計調査（世帯人員別）」の大人人数別支出倍率を取得
+household_data = load_adult_multipliers()
+if household_data["status"] in (HOUSEHOLD_STATUS_FETCHED, HOUSEHOLD_STATUS_CACHED):
+    period_label = household_data.get("survey_period") or "最新年次"
+    single_id = household_data.get("single_stats_id") or ""
+    multi_id = household_data.get("multi_stats_id") or ""
+    st.caption(
+        f"大人の人数変化の倍率は、e-Stat の総務省「家計調査（家計収支編・用途分類）」（{period_label}、"
+        f"単身世帯：{single_id}／二人以上世帯：{multi_id}）の世帯人員別1か月平均支出比率を使用しています"
+        "（「教育」は下の子供ライフステージで個別加算するため倍率1.00固定、子供・犬・猫の増分は事前調査データを使用）。"
+    )
+else:
+    reason = (
+        "e-Stat のアプリケーションIDが設定されていない"
+        if household_data["status"] == HOUSEHOLD_STATUS_NO_KEY
+        else "e-Stat から家計調査（世帯人員別）のデータを取得できなかった"
+    )
+    st.warning(f"{reason}ため、家計調査の支出傾向をもとに設定した予備の目安倍率を使っています。")
+
+# 1段目：大人人数（1〜4人）と何年後
 col1, col2, col3 = st.columns(3)
 with col1:
     current_adults = st.selectbox(
         "現在の大人の人数",
         options=[1, 2, 3, 4],
         index=0,
-        format_func=lambda x: f"{x}人" if x < 4 else "4人以上",
+        format_func=lambda x: f"{x}人",
         key="household_current_adults",
     )
 with col2:
@@ -126,7 +149,7 @@ with col2:
         "将来の大人の人数",
         options=[1, 2, 3, 4],
         index=1,
-        format_func=lambda x: f"{x}人" if x < 4 else "4人以上",
+        format_func=lambda x: f"{x}人",
         key="household_target_adults",
     )
 with col3:
@@ -139,33 +162,30 @@ with col3:
         key="household_years_ahead",
     )
 
-# 2段目：増える子供・犬・猫
+# 2段目：増える子供（0〜5人）・犬（0〜5頭）・猫（0〜5匹）
 p_col1, p_col2, p_col3 = st.columns(3)
 with p_col1:
-    added_children_count = st.number_input(
+    added_children_count = st.selectbox(
         "増える子供の人数",
-        min_value=0,
-        max_value=4,
-        value=0,
-        step=1,
+        options=[0, 1, 2, 3, 4, 5],
+        index=0,
+        format_func=lambda x: f"{x}人",
         key="household_children_count",
     )
 with p_col2:
-    dog_count = st.number_input(
+    dog_count = st.selectbox(
         "増える犬の数",
-        min_value=0,
-        max_value=5,
-        value=0,
-        step=1,
+        options=[0, 1, 2, 3, 4, 5],
+        index=0,
+        format_func=lambda x: f"{x}匹",
         key="household_dog_count",
     )
 with p_col3:
-    cat_count = st.number_input(
+    cat_count = st.selectbox(
         "増える猫の数",
-        min_value=0,
-        max_value=5,
-        value=0,
-        step=1,
+        options=[0, 1, 2, 3, 4, 5],
+        index=0,
+        format_func=lambda x: f"{x}匹",
         key="household_cat_count",
     )
 
@@ -198,13 +218,14 @@ inflation_rate = selected_rate if include_inflation else 0.0
 
 forecast_df, future_col = calculate_household_forecast(
     current_monthly=monthly_costs.loc[selected_categories],
-    current_adults=current_adults,
-    target_adults=target_adults,
+    current_adults=int(current_adults),
+    target_adults=int(target_adults),
     child_stages=child_stages,
     dog_count=int(dog_count),
     cat_count=int(cat_count),
     years_ahead=years_ahead,
     annual_inflation_rate=inflation_rate,
+    adult_multipliers=household_data["multipliers"],
 )
 
 # 合計の比較メトリクス
@@ -242,15 +263,15 @@ st.pyplot(plot_household_comparison(forecast_df, future_col), width="stretch")
 
 st.caption(
     f"※ 出典：{HOUSEHOLD_SOURCE_TEXT}\n"
-    "※ 幼稚園〜高校の「教育」は文部科学省「令和5年度 子供の学習費調査」の公表年額を12で割った実数、"
-    "犬・猫の「食料」はペットフード協会「令和7年 全国犬猫飼育実態調査」のフード代公表実数を使用し、"
-    "同調査の支出総額（犬 16,030円/月・猫 9,998円/月）の残額を「家具・家事用品」「保健医療」「教養娯楽」「諸雑費」へ配分しています"
-    "（別途「光熱・水道」に冷暖房等の目安を加算）。\n"
-    "※ 子どもの教育以外の生活費増分および大学教育費は、国立成育医療研究センターの調査等をもとに設定した試算用の目安値です。"
+    "※ e-Stat API から取得しているのは「大人の人数変化による支出倍率」（総務省統計局「家計調査（家計収支編）」単身世帯・二人以上世帯の用途分類データ）および物価上昇率のみです。\n"
+    "※ 子供の増分および犬・猫のペット増分は e-Stat のデータではなく、事前に調査した各機関の公表データをもとに設定しています。\n"
+    "  ・幼稚園〜高校の「教育」：文部科学省「令和5年度 子供の学習費調査」の公表年額を12で割った実数（大学教育費は目安値）\n"
+    "  ・子どもの教育以外の生活費増分：国立成育医療研究センター「0歳～高校3年生の子育てにかかる年間費用の調査」等をもとに設定した目安値\n"
+    "  ・犬・猫の増分：ペットフード協会「令和7年（2025年）全国犬猫飼育実態調査」のフード代公表実数および支出総額（犬 16,030円/月・猫 9,998円/月）の残額を各費目へ配分（別途「光熱・水道」に冷暖房等の目安を加算）"
 )
 
 show_disclaimer()
 st.caption(
-    "物価上昇率の出典：総務省統計局「消費者物価指数」（2025年基準、全国・総合。e-Stat から取得）。"
+    "政府統計データの出典：総務省統計局「消費者物価指数」（物価上昇率に使用）および「家計調査（家計収支編）」（大人の人数変化の倍率に使用）（いずれも e-Stat から取得）。"
     "このサービスは、政府統計総合窓口(e-Stat)のAPI機能を使用していますが、サービスの内容は国によって保証されたものではありません。"
 )
