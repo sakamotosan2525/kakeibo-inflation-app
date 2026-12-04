@@ -13,6 +13,7 @@ import matplotlib.pyplot as plt
 import pandas as pd
 import streamlit as st
 
+from src.constants import COL_DATE
 from src.spending import calc_category_comparison, category_share, monthly_summary
 from src.spending_charts import plot_category_pie  # メンバーCの円グラフ関数をここでimport
 from src.state import get_target_month
@@ -31,8 +32,9 @@ st.subheader("月ごとの収入・支出・収支")
 monthly = monthly_summary(df)
 months = list(monthly.index)
 
+# この期間は、折れ線グラフと「費目別の支出割合」の両方に使う
 start_ym, end_ym = st.select_slider(
-    "表示期間",
+    "表示期間（折れ線グラフと費目別の支出割合）",
     options=months,
     value=(months[0], months[-1]),
 )
@@ -75,7 +77,10 @@ st.altair_chart(
 
 # --- 2. 費目別の割合の円グラフと表 ---
 st.subheader("費目別の支出割合")
-share = category_share(df)
+# 上で選んだ表示期間の家計簿だけで計算する（以前は期間を変えても全期間で計算していて、割合が変わらなかった）
+period_df = df[df[COL_DATE].dt.strftime("%Y-%m").between(start_ym, end_ym)]
+share = category_share(period_df)
+st.caption(f"{start_ym}〜{end_ym} の支出で計算しています（上の「表示期間」で変えられます）。")
 
 # 円グラフ（メンバーCの関数を st.pyplot で描画）
 fig = plot_category_pie(share)
