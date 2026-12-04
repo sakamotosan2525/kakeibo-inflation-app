@@ -1,10 +1,9 @@
-"""家計簿の分析（担当：メンバーB（集計）・メンバーC（グラフ）。支出の見直しの提案はメンバーD）。
+"""家計簿の分析（担当：メンバーB（集計）・メンバーC（グラフ））。
 
 作る内容
 - 月ごとの収入・支出・収支の折れ線グラフ（期間はスライダー）
 - 費目別の割合の円グラフと表
 - 前月比・前年同月比の表（タブで切り替え）
-- 優先順位3：支出の見直しの提案（メンバーD、src/advice.py）
 使う部品：st.select_slider、st.line_chart、st.pyplot、st.dataframe、st.tabs、st.info
 使う関数：src/spending.py（B）、src/spending_charts.py（C）
 """
@@ -18,7 +17,8 @@ from src.spending import calc_category_comparison, category_share, monthly_summa
 from src.spending_charts import plot_category_pie  # メンバーCの円グラフ関数をここでimport
 from src.ui import require_kakeibo
 
-# プラス・マイナスの色（ホーム・貯金と投資の試算と同じ：増える・黒字は緑、減る・赤字は赤）
+# 色（ホーム・将来の生活費・貯金と投資の試算と同じ）：家計にとって良い変化は緑、悪い変化は赤
+# 収入の折れ線・黒字は緑、支出の折れ線・赤字は赤。前月比・前年同月比の表（支出）は、増えると赤・減ると緑
 COLOR_PLUS = "#1a9e5a"
 COLOR_MINUS = "#d64545"
 
@@ -108,20 +108,21 @@ def _fmt_diff(x):
 
 
 def _color_sign(x) -> str:
-    """差（数値）や比（"+5.0%" などの文字）の符号で、文字の色の CSS を返す（Styler.map に渡す）。
+    """支出の差（数値）や比（"+5.0%" などの文字）の符号で、文字の色の CSS を返す（Styler.map に渡す）。
 
+    支出は増えると家計に悪いので、増えたら赤（COLOR_MINUS）、減ったら緑（COLOR_PLUS）。
     0・データ不足・「-」（計算できない）は色を付けない。
     """
     if isinstance(x, str):
         # 比の表示：先頭が「+」なら増えた、「-」のあとに数字が続けば減った
         if x.startswith("+"):
-            return f"color: {COLOR_PLUS}"
-        if x.startswith("-") and x[1:2].isdigit():
             return f"color: {COLOR_MINUS}"
+        if x.startswith("-") and x[1:2].isdigit():
+            return f"color: {COLOR_PLUS}"
         return ""
     if pd.isna(x) or x == 0:
         return ""
-    return f"color: {COLOR_PLUS if x > 0 else COLOR_MINUS}"
+    return f"color: {COLOR_MINUS if x > 0 else COLOR_PLUS}"
 
 
 tab_mom, tab_yoy = st.tabs(["前月比", "前年同月比"])
@@ -158,12 +159,8 @@ with tab_yoy:
 
 st.caption(
     "※ 表内の表示について\n"
-    "- 差と比は、増えると緑、減ると赤で示します\n"
+    "- 支出の差と比は、増えると赤、減ると緑で示します\n"
     "- **0.0%**：比較対象と金額が同じ場合（どちらも0円の場合を含む）\n"
     "- **-**：比較対象が0円で当月に支出があり、変化率（%）を計算できない場合\n"
     "- **データ不足**：比較対象となる前月・前年同月のデータ自体が存在しない場合"
 )
-
-# --- 4. 優先順位3：支出の見直しの提案（メンバーD、src/advice.py） ---
-st.subheader("支出の見直しの提案")
-st.info("支出の見直しの提案（メンバーD・src/advice.py 連携予定）")

@@ -1,8 +1,11 @@
-"""世帯人数の変化（優先順位2）（担当：メンバーD）。
+"""家族構成の変化（大人・子供・犬・猫）による生活費の試算（担当：メンバーD）。
 
-作る予定の関数：
-- 世帯人数（例：一人暮らし → 二人暮らし）が変わったときの費目別の生活費の変化を計算する
-  （金額の目安の出典を明記する）
+関数：
+- calculate_household_forecast：大人の人数・子供（ライフステージ別）・犬・猫が変わったときの
+  費目別の月間生活費を試算する（予測ではなく、目安の金額を前提に置いた試算）
+- plot_household_comparison：今と試算の費目別の月間支出を比べる棒グラフ
+- load_adult_multipliers：大人の人数による支出の倍率を、e-Stat の家計調査（世帯人員別）から読み込む
+  （取れないときは予備の目安係数 DEFAULT_ADULT_MULTIPLIERS）
 使う画面：app_pages/living_cost.py
 
 関数の決まり（全員共通。CLAUDE.md にも同じことを書いている）
@@ -63,6 +66,7 @@ HOUSEHOLD_SOURCE_TEXT = (
 )
 
 # 大人1人を 1.00 としたときの大人人数別（1〜4人）の費目別支出倍率（予備の目安係数）
+# 総務省統計局「家計調査」の世帯人員別の支出の傾向を参考に設定した目安で、統計の数字そのものではない
 # e-Stat API が使えない場合のフォールバック、および1人世帯の支出が0円の費目の補完に使用
 DEFAULT_ADULT_MULTIPLIERS: dict[str, dict[int, float]] = {
     "食料": {1: 1.00, 2: 1.75, 3: 2.35, 4: 2.90},
@@ -573,7 +577,9 @@ def calculate_household_forecast(
     annual_inflation_rate: float = INFLATION_PATTERNS[INFLATION_PATTERN_DEFAULT],
     adult_multipliers: dict[str, dict[int, float]] | None = None,
 ) -> tuple[pd.DataFrame, str]:
-    """大人人数・子ども（ライフステージ別）・犬・猫の変化を踏まえた将来月間支出を計算する。
+    """大人人数・子ども（ライフステージ別）・犬・猫の変化を踏まえた将来の月間支出を試算する。
+
+    将来を予測するものではなく、目安の金額と物価上昇率を前提に置いた試算。
 
     出典：
     - 総務省統計局「家計調査（家計収支編）」（e-Stat API）
@@ -588,12 +594,12 @@ def calculate_household_forecast(
         child_stages: 将来増える子ども一人ひとりのライフステージ名のリスト
         dog_count: 将来増える犬の頭数（0以上）
         cat_count: 将来増える猫の頭数（0以上）
-        years_ahead: 何年後の予測か（0以上の整数）
+        years_ahead: 何年後の試算か（0以上の整数）
         annual_inflation_rate: 年間の物価上昇率
         adult_multipliers: 大人人数別の支出倍率（省略時は e-Stat API から取得した倍率を使用）
 
     Returns:
-        (予測結果のDataFrame, 予測列の列名)
+        (試算結果のDataFrame, 試算の列の列名)
     """
     multipliers = adult_multipliers if adult_multipliers is not None else get_adult_multipliers()
 
@@ -603,7 +609,7 @@ def calculate_household_forecast(
     curr_key = min(max(current_adults, 1), 4)
     targ_key = min(max(target_adults, 1), 4)
 
-    future_col = f"{years_ahead}年後の予測支出"
+    future_col = f"{years_ahead}年後の試算"
     rows = []
 
     for category, curr_amount in current_monthly.items():
@@ -653,7 +659,7 @@ def calculate_household_forecast(
 
 
 def plot_household_comparison(forecast_df: pd.DataFrame, future_col: str) -> Figure:
-    """現在と予測の費目別月間支出を並べた比較棒グラフ（Figure）を作成する。
+    """現在と試算の費目別月間支出を並べた比較棒グラフ（Figure）を作成する。
 
     将来の棒グラフは「大人ベース」「子供増分」「ペット増分」の3段積み上げで描画する。
     """

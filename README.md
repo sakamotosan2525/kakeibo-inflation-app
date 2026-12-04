@@ -18,9 +18,9 @@
 | （入口・共通のサイドバー） | `main.py` | A | `state.py`、`ui.py` | 画面の切り替え、使うデータ・対象の月の選択 |
 | ホーム（今月のまとめ） | `app_pages/home.py` | A | 各画面の関数 | 選んだ月の収入・支出・収支、自分の物価上昇率、10年後の生活費、貯金・投資の試算結果、各画面へのリンク |
 | 家計簿の入力 | `app_pages/kakeibo_input.py` | A（明細CSVの取り込みはC） | `data_io.py`、`statement_import.py` | 1か月分の表での入力、CSVのダウンロード・アップロード、二重入力の確認、明細CSVの取り込み（優先順位2） |
-| 家計簿の分析 | `app_pages/kakeibo_analysis.py` | B（集計）・C（グラフ）、提案はD | `spending.py`、`spending_charts.py`、`advice.py` | 月ごとの収支の折れ線グラフ、費目別の割合、前月比・前年同月比、支出の見直しの提案（優先順位3） |
+| 家計簿の分析 | `app_pages/kakeibo_analysis.py` | B（集計）・C（グラフ） | `spending.py`、`spending_charts.py` | 月ごとの収支の折れ線グラフ、費目別の割合、前月比・前年同月比 |
 | 自分の物価上昇率 | `app_pages/my_inflation.py` | B | `cpi.py` | 全国の物価上昇率、自分の物価上昇率との比較、費目ごとの押し上げ、低め・ふつう・高め |
-| 将来の生活費 | `app_pages/living_cost.py` | C（世帯人数の変化はD） | `living_cost.py`、`household.py` | 今・5年後・10年後の生活費の比較、費目別の内訳、世帯人数の変化（優先順位2） |
+| 将来の生活費 | `app_pages/living_cost.py` | C（家族構成の変化はD） | `living_cost.py`、`household.py` | 今・5年後・10年後の生活費の比較、費目別の内訳、家族構成（大人・子供・犬・猫）が変わったときの生活費の試算 |
 | 貯金・投資の試算 | `app_pages/savings.py` | A | `savings.py` | 毎月積立の貯金・投資の金額と実質の価値、推移のグラフ |
 | 使い方・出典 | `app_pages/guide.py` | B | － | 使い方の手順、試算の前提、データの出典 |
 
@@ -52,7 +52,7 @@
 │   ├── constants.py  settings.py  data_io.py  state.py  ui.py  savings.py   # A
 │   ├── spending.py  cpi.py                                                   # B
 │   ├── spending_charts.py  living_cost.py  statement_import.py               # C
-│   └── household.py  advice.py                                               # D
+│   └── household.py                                                          # D
 ├── tests/
 │   ├── conftest.py
 │   └── test_pages.py        # 全画面が例外なく動くかの確認

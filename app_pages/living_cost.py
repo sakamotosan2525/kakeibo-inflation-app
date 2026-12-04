@@ -4,7 +4,7 @@
 - 物価上昇率のパターン（低め・ふつう・高め）と、試算に入れる費目を選ぶ
 - 直近12か月の平均支出から、今・5年後・10年後の生活費を棒グラフで比べる
 - 費目別の内訳
-- 優先順位2：世帯人数の変化（メンバーD、src/household.py）
+- 家族構成（大人・子供・犬・猫）が変わったときの生活費の試算（メンバーD、src/household.py）
 使う部品：st.segmented_control、st.multiselect、st.pyplot、st.metric、st.dataframe
 使う関数：src/living_cost.py（C）、src/household.py（D）、物価上昇率の3パターンは src/savings.py の load_inflation_patterns
 （「貯金・投資の試算」と同じ値。中の計算は B の src/cpi.py）
@@ -31,6 +31,22 @@ from src.living_cost import (
 )
 from src.savings import INFLATION_FETCHED, INFLATION_NO_KEY, load_inflation_patterns
 from src.ui import require_kakeibo, show_disclaimer
+
+# 支出の増減の色（家計簿の分析と同じ色）。支出が増えるのは家計に厳しいので赤、減るのは緑
+# （上の合計の st.metric の delta_color="inverse" と同じ向き）
+COLOR_INCREASE = "#d64545"
+COLOR_DECREASE = "#1a9e5a"
+
+
+def _color_spending_change(x) -> str:
+    """支出の増減の値の符号で、文字の色の CSS を返す（Styler.map に渡す）。
+
+    増えた（プラス）は赤、減った（マイナス）は緑。0 と計算できない値（NaN）は色を付けない。
+    """
+    if pd.isna(x) or x == 0:
+        return ""
+    return f"color: {COLOR_INCREASE if x > 0 else COLOR_DECREASE}"
+
 
 st.title("将来の生活費")
 df = require_kakeibo()
@@ -95,9 +111,9 @@ for column, (period, row) in zip(metric_columns, costs.iterrows()):
 st.subheader("今・将来の月間生活費")
 st.pyplot(plot_living_costs(costs), width="content")
 
-# --- ここから追加（優先順位2：世帯人数の変化（メンバーD）） ---
+# --- 家族構成が変わったときの生活費の試算（メンバーD、src/household.py） ---
 st.divider()
-st.subheader("家族構成の変化による将来予測（大人・子供・犬・猫）")
+st.subheader("家族構成が変わったときの生活費の試算（大人・子供・犬・猫）")
 
 # e-Stat API から総務省「家計調査（世帯人員別）」の大人人数別支出倍率を取得
 household_data = load_adult_multipliers()
@@ -150,7 +166,7 @@ with col3:
 p_col1, p_col2, p_col3 = st.columns(3)
 with p_col1:
     added_children_count = st.selectbox(
-        "子供",
+        "増える子供の人数",
         options=[0, 1, 2, 3, 4, 5],
         index=0,
         format_func=lambda x: f"{x}人",
@@ -158,7 +174,7 @@ with p_col1:
     )
 with p_col2:
     dog_count = st.selectbox(
-        "犬",
+        "増える犬の数",
         options=[0, 1, 2, 3, 4, 5],
         index=0,
         format_func=lambda x: f"{x}匹",
@@ -166,7 +182,7 @@ with p_col2:
     )
 with p_col3:
     cat_count = st.selectbox(
-        "猫",
+        "増える猫の数",
         options=[0, 1, 2, 3, 4, 5],
         index=0,
         format_func=lambda x: f"{x}匹",
@@ -177,13 +193,16 @@ with p_col3:
 child_stages: list[str] = []
 if added_children_count > 0:
     stage_options = get_child_stage_options()
+    # 初期値は全員「小学校（公立）」にする（以前は2人目・4人目が私立になり、
+    # 人数を増やしただけで教育費が大きく跳ね上がっていた）
+    default_stage_index = stage_options.index("小学校（公立）")
     child_cols = st.columns(int(added_children_count))
     for i, c_col in enumerate(child_cols):
         with c_col:
             selected_stage = st.selectbox(
                 f"{i + 1}人目のライフステージ（{years_ahead}年後時点）",
                 options=stage_options,
-                index=min(i + 3, len(stage_options) - 1),
+                index=default_stage_index,
                 key=f"household_child_stage_{i}",
             )
             child_stages.append(selected_stage)
@@ -191,7 +210,7 @@ if added_children_count > 0:
 # 上部で選択された物価上昇率パターンと連動
 selected_rate = scenario_rates[selected_scenario]
 include_inflation = st.checkbox(
-    f"経過年数分の物価上昇率（{selected_scenario}：年{selected_rate:.1%}）も反映する",
+    f"経過年数分の物価上昇率（{selected_scenario}：年{selected_rate:.2%}）も反映する",
     value=True,
     key="household_include_inflation",
 )
@@ -217,7 +236,7 @@ diff_total = future_total - current_total
 m_col1, m_col2, m_col3 = st.columns(3)
 m_col1.metric("現在の月間合計", f"{current_total:,.0f}円")
 m_col2.metric(
-    f"{years_ahead}年後の予測合計",
+    f"{years_ahead}年後の試算の合計",
     f"{future_total:,.0f}円",
     delta=f"{diff_total:+,.0f}円",
     delta_color="inverse",
@@ -234,7 +253,7 @@ st.dataframe(
         future_col: "{:,.0f}円",
         "増減額": "{:+,.0f}円",
         "増減率": lambda x: "-" if pd.isna(x) else f"{x:+.1f}%",
-    }),
+    }).map(_color_spending_change, subset=["子供増分", "ペット増分", "増減額", "増減率"]),
     width="stretch",
     hide_index=True,
 )
