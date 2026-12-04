@@ -11,6 +11,8 @@ ipykernel
 nbconvert
 # Webアプリ（Streamlit）
 streamlit
+# 家計簿の分析の折れ線・棒グラフ（streamlit と一緒に入るが、app_pages で直接 import しているので明記する）
+altair
 # e-Stat API の呼び出し
 requests
 # 動作確認（テスト）
