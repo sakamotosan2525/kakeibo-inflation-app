@@ -28,6 +28,22 @@ from src.living_cost import (
 from src.savings import INFLATION_FETCHED, INFLATION_NO_KEY, load_inflation_patterns
 from src.ui import require_kakeibo, show_disclaimer
 
+# 支出の増減の色（家計簿の分析と同じ色）。支出が増えるのは家計に厳しいので赤、減るのは緑
+# （上の合計の st.metric の delta_color="inverse" と同じ向き）
+COLOR_INCREASE = "#d64545"
+COLOR_DECREASE = "#1a9e5a"
+
+
+def _color_spending_change(x) -> str:
+    """支出の増減の値の符号で、文字の色の CSS を返す（Styler.map に渡す）。
+
+    増えた（プラス）は赤、減った（マイナス）は緑。0 と計算できない値（NaN）は色を付けない。
+    """
+    if pd.isna(x) or x == 0:
+        return ""
+    return f"color: {COLOR_INCREASE if x > 0 else COLOR_DECREASE}"
+
+
 st.title("将来の生活費")
 df = require_kakeibo()
 
@@ -216,7 +232,7 @@ st.dataframe(
         future_col: "{:,.0f}円",
         "増減額": "{:+,.0f}円",
         "増減率": lambda x: "-" if pd.isna(x) else f"{x:+.1f}%",
-    }),
+    }).map(_color_spending_change, subset=["子供増分", "ペット増分", "増減額", "増減率"]),
     width="stretch",
     hide_index=True,
 )
