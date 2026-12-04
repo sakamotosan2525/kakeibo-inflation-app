@@ -5,8 +5,8 @@
 ## テーマ
 - **みんなの銀行**：物価上昇に適応した貯金管理ができる家計分析Webアプリ
 - 対象：貯金管理をしたい人。主な想定は若者・学生だが、どの年代でも使えるようにする
-- Streamlit でWebアプリにし、GitHub連携の Streamlit Community Cloud で公開する（リポジトリは public にする予定）
-- **今は Streamlit でアプリを作る段階**（データ分析のノートブックはできている。ノートブックの関数を担当者が `src/` に移して画面を作る）
+- Streamlit でWebアプリにし、GitHub連携の Streamlit Community Cloud で**公開している**：https://kakeibo-inflation-app.streamlit.app/ （リポジトリは public）
+- main に merge すると、公開中のアプリも自動で更新される。merge の前に `pytest` と `streamlit run main.py` で確かめる
 
 ## メンバー
 - A（リーダー）、B、C、D（Dはアプリの段階から参加）
