@@ -118,14 +118,14 @@ else:
     )
     st.warning(f"{reason}ため、家計調査の支出傾向をもとに設定した予備の目安倍率を使っています。")
 
-# 1段目：大人人数と何年後
+# 1段目：大人人数（1〜4人）と何年後
 col1, col2, col3 = st.columns(3)
 with col1:
     current_adults = st.selectbox(
         "現在の大人の人数",
         options=[1, 2, 3, 4],
         index=0,
-        format_func=lambda x: f"{x}人" if x < 4 else "4人以上",
+        format_func=lambda x: f"{x}人",
         key="household_current_adults",
     )
 with col2:
@@ -133,7 +133,7 @@ with col2:
         "将来の大人の人数",
         options=[1, 2, 3, 4],
         index=1,
-        format_func=lambda x: f"{x}人" if x < 4 else "4人以上",
+        format_func=lambda x: f"{x}人",
         key="household_target_adults",
     )
 with col3:
@@ -146,33 +146,30 @@ with col3:
         key="household_years_ahead",
     )
 
-# 2段目：増える子供・犬・猫
+# 2段目：増える子供（0〜5人）・犬（0〜5頭）・猫（0〜5匹）
 p_col1, p_col2, p_col3 = st.columns(3)
 with p_col1:
-    added_children_count = st.number_input(
+    added_children_count = st.selectbox(
         "子供",
-        min_value=0,
-        max_value=4,
-        value=0,
-        step=1,
+        options=[0, 1, 2, 3, 4, 5],
+        index=0,
+        format_func=lambda x: f"{x}人",
         key="household_children_count",
     )
 with p_col2:
-    dog_count = st.number_input(
+    dog_count = st.selectbox(
         "犬",
-        min_value=0,
-        max_value=5,
-        value=0,
-        step=1,
+        options=[0, 1, 2, 3, 4, 5],
+        index=0,
+        format_func=lambda x: f"{x}匹",
         key="household_dog_count",
     )
 with p_col3:
-    cat_count = st.number_input(
+    cat_count = st.selectbox(
         "猫",
-        min_value=0,
-        max_value=5,
-        value=0,
-        step=1,
+        options=[0, 1, 2, 3, 4, 5],
+        index=0,
+        format_func=lambda x: f"{x}匹",
         key="household_cat_count",
     )
 
@@ -202,8 +199,8 @@ inflation_rate = selected_rate if include_inflation else 0.0
 
 forecast_df, future_col = calculate_household_forecast(
     current_monthly=monthly_costs.loc[selected_categories],
-    current_adults=current_adults,
-    target_adults=target_adults,
+    current_adults=int(current_adults),
+    target_adults=int(target_adults),
     child_stages=child_stages,
     dog_count=int(dog_count),
     cat_count=int(cat_count),
