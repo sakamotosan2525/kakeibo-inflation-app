@@ -4,7 +4,7 @@
 - 物価上昇率のパターン（低め・ふつう・高め）と、試算に入れる費目を選ぶ
 - 直近12か月の平均支出から、今・5年後・10年後の生活費を棒グラフで比べる
 - 費目別の内訳
-- 優先順位2：世帯人数の変化（メンバーD、src/household.py）
+- 家族構成（大人・子供・犬・猫）が変わったときの生活費の試算（メンバーD、src/household.py）
 使う部品：st.segmented_control、st.multiselect、st.pyplot、st.metric、st.dataframe
 使う関数：src/living_cost.py（C）、src/household.py（D）、物価上昇率の3パターンは src/savings.py の load_inflation_patterns
 （「貯金・投資の試算」と同じ値。中の計算は B の src/cpi.py）
@@ -91,7 +91,7 @@ for column, (period, row) in zip(metric_columns, costs.iterrows()):
 st.subheader("今・将来の月間生活費")
 st.pyplot(plot_living_costs(costs), width="content")
 
-# --- ここから追加（優先順位2：世帯人数の変化（メンバーD）） ---
+# --- 家族構成が変わったときの生活費の試算（メンバーD、src/household.py） ---
 st.divider()
 st.subheader("家族構成が変わったときの生活費の試算（大人・子供・犬・猫）")
 
