@@ -691,7 +691,7 @@ def plot_household_comparison(forecast_df: pd.DataFrame, future_col: str) -> Fig
         x + width / 2,
         future_adult_part,
         width,
-        label=f"{future_col}（大人ベース）",
+        label=f"{future_col}（大人の分）",
         color="#e07a5f",
     )
     ax.bar(
@@ -699,7 +699,7 @@ def plot_household_comparison(forecast_df: pd.DataFrame, future_col: str) -> Fig
         future_child_part,
         width,
         bottom=future_adult_part,
-        label=f"{future_col}（子供増分）",
+        label=f"{future_col}（子供の分）",
         color="#f2cc8f",
     )
     ax.bar(
@@ -707,7 +707,7 @@ def plot_household_comparison(forecast_df: pd.DataFrame, future_col: str) -> Fig
         future_pet_part,
         width,
         bottom=future_adult_part + future_child_part,
-        label=f"{future_col}（ペット増分）",
+        label=f"{future_col}（犬・猫の分）",
         color="#81b29a",
     )
 

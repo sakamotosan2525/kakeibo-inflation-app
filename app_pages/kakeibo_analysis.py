@@ -132,12 +132,14 @@ with tab_mom:
         st.info("前月のデータがないため、前月比を表示できません。")
     else:
         mom_cols = ["費目", "当月金額", "前月金額", "前月差_円", "前月比_表示"]
+        # 表の見出しは「_円」「_表示」などの中の名前を出さず、読みやすい名前にする
+        mom_df = comp_df[mom_cols].rename(columns={"前月差_円": "前月との差", "前月比_表示": "前月比"})
         st.dataframe(
-            comp_df[mom_cols].style.format({
+            mom_df.style.format({
                 "当月金額": _fmt_yen,
                 "前月金額": _fmt_yen,
-                "前月差_円": _fmt_diff,
-            }).map(_color_sign, subset=["前月差_円", "前月比_表示"]),
+                "前月との差": _fmt_diff,
+            }).map(_color_sign, subset=["前月との差", "前月比"]),
             width="stretch",
             hide_index=True,
         )
@@ -147,12 +149,15 @@ with tab_yoy:
         st.info("前年同月のデータがないため、前年同月比を表示できません。")
     else:
         yoy_cols = ["費目", "当月金額", "前年同月金額", "前年同月差_円", "前年同月比_表示"]
+        yoy_df = comp_df[yoy_cols].rename(
+            columns={"前年同月差_円": "前年同月との差", "前年同月比_表示": "前年同月比"}
+        )
         st.dataframe(
-            comp_df[yoy_cols].style.format({
+            yoy_df.style.format({
                 "当月金額": _fmt_yen,
                 "前年同月金額": _fmt_yen,
-                "前年同月差_円": _fmt_diff,
-            }).map(_color_sign, subset=["前年同月差_円", "前年同月比_表示"]),
+                "前年同月との差": _fmt_diff,
+            }).map(_color_sign, subset=["前年同月との差", "前年同月比"]),
             width="stretch",
             hide_index=True,
         )
