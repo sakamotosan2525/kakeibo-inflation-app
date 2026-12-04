@@ -112,7 +112,7 @@ def plot_living_costs(costs: pd.DataFrame) -> plt.Figure:
         color=[colors[index % len(colors)] for index in range(len(totals))],
     )
     ax.set_ylabel("月間生活費（円）")
-    ax.set_title("現在・5年後・10年後の月間生活費")
+    ax.set_title("今・5年後・10年後の月間生活費")
     ax.grid(axis="y", linestyle="--", alpha=0.7)
     ax.set_ylim(0, max(totals.max() * 1.25, 1))
     for bar, value in zip(bars, totals):
