@@ -7,8 +7,13 @@
 - メモ：文字列（空でもよい）
 
 データはサーバーには保存しない。利用者の家計簿は st.session_state に置き、
-to_csv_bytes() でダウンロード（利用者のPCに保存）、次回は read_kakeibo_csv() でアップロードして読み込む。
-固定費は家計簿とは別のCSV（区分・費目・金額・メモ）で、fixed_costs_to_csv_bytes()・read_fixed_costs_csv() を使う。
+ダウンロード（利用者のPCに保存）して、次回はアップロードで読み込む。
+- Excel（.xlsx）：家計簿と固定費を1つのファイルにする。to_excel_bytes()・read_excel()
+  （シート「家計簿」：日付・区分・費目・金額・メモ、シート「固定費」：区分・費目・金額・メモ）
+- CSV：家計簿は to_csv_bytes()・read_kakeibo_csv()、固定費は別のCSV（区分・費目・金額・メモ）で
+  fixed_costs_to_csv_bytes()・read_fixed_costs_csv()
+読み込んだ行の確かめ方（列が足りない・読めない値の行の読み飛ばし）は、CSVとExcelで同じ関数
+（_kakeibo_from_table・_fixed_from_table）を使う。
 
 このファイルの関数は計算だけで、st. は使わない（例外：サンプルを読む load_sample の @st.cache_data）。
 入力画面（app_pages/kakeibo_input.py）は、ここの関数で行を作り・まとめてから src/state.py に入れる。
@@ -57,6 +62,10 @@ SKIP_KIND = "区分が「収入」「支出」以外"
 SKIP_CATEGORY_EMPTY = "費目が空"
 SKIP_CATEGORY_CPI = "支出の費目が10大費目にない"
 SKIP_DATE_MONTH = "日付が入力する年月の外"
+
+# ---- Excel（家計簿と固定費を1つのファイルにする）のシートの名前 ----
+SHEET_KAKEIBO = "家計簿"
+SHEET_FIXED = "固定費"
 SKIP_AMOUNT_EMPTY = "金額が空"
 
 # ---- 入力済みの表（st.data_editor で直す・消す・足す）の、元の行を見分ける列（画面には出さない） ----
@@ -64,10 +73,17 @@ EDIT_ID = "_元の行"
 
 
 class ReadResult(NamedTuple):
-    """CSVを読み込んだ結果（read_kakeibo_csv・read_fixed_costs_csv の戻り値）。"""
+    """CSVやExcelのシートを読み込んだ結果（read_kakeibo_csv・read_fixed_costs_csv などの戻り値）。"""
 
     df: pd.DataFrame          # 読み込めた行（形をそろえたもの）
     skipped: dict[str, int]   # 読み飛ばした行の {理由: 件数}（なければ空）
+
+
+class ExcelResult(NamedTuple):
+    """Excel（家計簿と固定費）を読み込んだ結果（read_excel の戻り値）。"""
+
+    kakeibo: ReadResult        # シート「家計簿」
+    fixed: ReadResult | None   # シート「固定費」（シートがなければ None）
 
 
 def normalize_kakeibo(df: pd.DataFrame) -> pd.DataFrame:
@@ -255,6 +271,17 @@ def _clean_rows(df: pd.DataFrame, with_date: bool) -> tuple[pd.DataFrame, dict[s
     return out[FIXED_COST_COLUMNS].reset_index(drop=True), skipped
 
 
+def _file_bytes(file) -> bytes:
+    """st.file_uploader が返すファイル、バイト列、またはファイルのパスから、中身のバイト列を返す。"""
+    if isinstance(file, bytes):
+        return file
+    if hasattr(file, "getvalue"):
+        return file.getvalue()
+    if hasattr(file, "read"):
+        return file.read()
+    return Path(file).read_bytes()
+
+
 def _read_csv_text(file) -> pd.DataFrame:
     """CSVをすべて文字列の列として読む。UTF-8（BOM付き）でだめなら Shift_JIS（cp932）で読み直す。
 
@@ -263,15 +290,7 @@ def _read_csv_text(file) -> pd.DataFrame:
     Raises:
         ValueError: 文字コードを読み取れない・空のファイルのとき
     """
-    if isinstance(file, bytes):
-        data = file
-    elif hasattr(file, "getvalue"):
-        data = file.getvalue()
-    elif hasattr(file, "read"):
-        data = file.read()
-    else:
-        data = Path(file).read_bytes()
-
+    data = _file_bytes(file)
     for encoding in ("utf-8-sig", "cp932"):   # Excelで保存したCSVは cp932（Shift_JIS）のことが多い
         try:
             text = data.decode(encoding)
@@ -309,12 +328,37 @@ def read_kakeibo_csv(file) -> ReadResult:
     Raises:
         ValueError: 文字コードを読み取れない・空のファイル・列が足りないとき（画面にそのまま出せる文）
     """
-    raw = _read_csv_text(file)
+    return _kakeibo_from_table(_read_csv_text(file))
+
+
+def _kakeibo_from_table(raw: pd.DataFrame, where: str = "") -> ReadResult:
+    """読み込んだ表（CSVやExcelのシート。値は文字列）を確かめて、家計簿の行にする（CSVとExcelで共通）。
+
+    Args:
+        raw: 読み込んだ表
+        where: エラーの文の頭に付ける場所（例：「「家計簿」のシート：」）
+    Raises:
+        ValueError: 列が足りないとき
+    """
     required = [COL_DATE, COL_KIND, COL_CATEGORY, COL_AMOUNT]
     missing = [c for c in required if c not in raw.columns]
     if missing:
-        raise ValueError(f"日付・区分・費目・金額・メモの列が必要です（足りない列：{'、'.join(missing)}）")
+        raise ValueError(f"{where}日付・区分・費目・金額・メモの列が必要です（足りない列：{'、'.join(missing)}）")
     df, skipped = _clean_rows(raw, with_date=True)
+    return ReadResult(df, skipped)
+
+
+def _fixed_from_table(raw: pd.DataFrame, where: str = "") -> ReadResult:
+    """読み込んだ表（CSVやExcelのシート）を確かめて、固定費の行にする（CSVとExcelで共通）。
+
+    Raises:
+        ValueError: 列が足りないとき
+    """
+    required = [COL_KIND, COL_CATEGORY, COL_AMOUNT]
+    missing = [c for c in required if c not in raw.columns]
+    if missing:
+        raise ValueError(f"{where}区分・費目・金額・メモの列が必要です（足りない列：{'、'.join(missing)}）")
+    df, skipped = _clean_rows(raw, with_date=False)
     return ReadResult(df, skipped)
 
 
@@ -612,10 +656,76 @@ def read_fixed_costs_csv(file) -> ReadResult:
     Raises:
         ValueError: 文字コードを読み取れない・空のファイル・列が足りないとき
     """
-    raw = _read_csv_text(file)
-    required = [COL_KIND, COL_CATEGORY, COL_AMOUNT]
-    missing = [c for c in required if c not in raw.columns]
-    if missing:
-        raise ValueError(f"区分・費目・金額・メモの列が必要です（足りない列：{'、'.join(missing)}）")
-    df, skipped = _clean_rows(raw, with_date=False)
-    return ReadResult(df, skipped)
+    return _fixed_from_table(_read_csv_text(file))
+
+
+# ---------------------------------------------------------------------
+# Excel（家計簿と固定費を1つのファイルにする）
+# ---------------------------------------------------------------------
+
+# Excelの列の幅（文字数のめやす。日本語は1文字で2くらい）
+_EXCEL_WIDTHS = {COL_DATE: 13, COL_KIND: 8, COL_CATEGORY: 18, COL_AMOUNT: 13, COL_MEMO: 40}
+
+
+def to_excel_bytes(kakeibo: pd.DataFrame | None, fixed: pd.DataFrame | None) -> bytes:
+    """家計簿と固定費を1つのExcelファイル（.xlsx）にして、バイト列で返す（st.download_button の data に渡す）。
+
+    - シート「家計簿」：日付・区分・費目・金額・メモ。日付はExcelの日付（yyyy-mm-dd）、金額は数値（3けたごとのカンマ）
+    - シート「固定費」：区分・費目・金額・メモ
+    - どちらのシートも見出しの行を固定し、列の幅を読みやすくする
+
+    Args:
+        kakeibo: 家計簿（None や空なら見出しだけのシート）
+        fixed: 固定費（None や空なら見出しだけのシート）
+    """
+    k = empty_kakeibo() if kakeibo is None or kakeibo.empty else normalize_kakeibo(kakeibo)
+    f = empty_fixed_costs() if fixed is None or fixed.empty else fixed[FIXED_COST_COLUMNS]
+    buffer = io.BytesIO()
+    with pd.ExcelWriter(buffer, engine="openpyxl", date_format="yyyy-mm-dd", datetime_format="yyyy-mm-dd") as writer:
+        k.to_excel(writer, sheet_name=SHEET_KAKEIBO, index=False)
+        f.to_excel(writer, sheet_name=SHEET_FIXED, index=False)
+        for sheet_name, columns in [(SHEET_KAKEIBO, KAKEIBO_COLUMNS), (SHEET_FIXED, FIXED_COST_COLUMNS)]:
+            sheet = writer.sheets[sheet_name]
+            sheet.freeze_panes = "A2"   # 見出しの行を固定する（下へ動かしても見出しが見える）
+            for i, column in enumerate(columns, start=1):
+                letter = sheet.cell(row=1, column=i).column_letter
+                sheet.column_dimensions[letter].width = _EXCEL_WIDTHS[column]
+                if column == COL_AMOUNT:
+                    for (cell,) in sheet.iter_rows(min_row=2, min_col=i, max_col=i):
+                        cell.number_format = "#,##0"   # 金額は3けたごとのカンマ
+    return buffer.getvalue()
+
+
+def read_excel(file) -> ExcelResult:
+    """アップロードされたExcel（to_excel_bytes で作ったもの、またはそれをExcelで直したもの）を読み込んで返す。
+
+    - シート「家計簿」は必ず読む。シート「固定費」はなくてもよい（なければ fixed は None）
+    - 行の確かめ方は CSV と同じ（列が足りないときはエラー、読めない値の行は読み飛ばして理由ごとの件数を返す）
+
+    Args:
+        file: st.file_uploader が返すファイル、バイト列、またはExcelのパス
+    Returns:
+        ExcelResult(kakeibo=ReadResult, fixed=ReadResult か None)
+    Raises:
+        ValueError: Excelとして読めない・「家計簿」のシートがない・列が足りないとき（画面にそのまま出せる文）
+    """
+    try:
+        # 値はいったん文字列で読み、CSVと同じ関数で確かめる（日付は "2026-10-01 00:00:00" の形で読める）
+        sheets = pd.read_excel(io.BytesIO(_file_bytes(file)), sheet_name=None, dtype=str,
+                               keep_default_na=False, engine="openpyxl")
+    except Exception:
+        raise ValueError("Excelファイルを読み取れませんでした。.xlsx のファイルを選んでください。") from None
+    sheets = {str(name).strip(): table for name, table in sheets.items()}
+    if SHEET_KAKEIBO not in sheets:
+        raise ValueError(f"「{SHEET_KAKEIBO}」のシートがありません（シート：{'、'.join(sheets) or 'なし'}）。")
+
+    def clean(table: pd.DataFrame) -> pd.DataFrame:
+        table = table.copy()
+        table.columns = [str(c).strip() for c in table.columns]
+        return table
+
+    kakeibo = _kakeibo_from_table(clean(sheets[SHEET_KAKEIBO]), f"「{SHEET_KAKEIBO}」のシート：")
+    fixed = None
+    if SHEET_FIXED in sheets:
+        fixed = _fixed_from_table(clean(sheets[SHEET_FIXED]), f"「{SHEET_FIXED}」のシート：")
+    return ExcelResult(kakeibo, fixed)

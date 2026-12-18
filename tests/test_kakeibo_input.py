@@ -3,6 +3,7 @@
 実行：プロジェクトのルートで  pytest
 
 - CSVの読み込み：UTF-8（BOM付き）・Shift_JIS・列が足りない・読めない値の行
+- Excel（家計簿と固定費）：書いて読み戻すと同じ、シートや列が足りない、固定費のシートがない、画面での読み込みとダウンロード
 - 表から行を作る・上書きと追加のまとめ方・固定費の重複の確認・固定費CSVの書き出しと読み込み
 - 入力済みの表で直す・消す・足す（apply_month_edit）、日付に最初からその月の1日を入れる
 - 画面（AppTest）：3通りのデータで例外が出ない、CSVのアップロード、ダウンロードで未ダウンロードの印が消える、
@@ -12,6 +13,10 @@
    画面のテストでは、直したあとの表を下書きとして session_state に入れて確かめる）
 """
 
+import datetime
+import io
+
+import openpyxl
 import pandas as pd
 import pytest
 from streamlit.testing.v1 import AppTest
@@ -590,3 +595,134 @@ def test_fixed_entry_fields_add_row():
     fixed = at.session_state[KEY_FIXED_COSTS]
     assert fixed[COL_CATEGORY].tolist() == ["住居"]
     assert fixed[COL_AMOUNT].tolist() == [48000]
+
+
+# ---------------------------------------------------------------------
+# Excel（家計簿と固定費を1つのファイルにする）
+# ---------------------------------------------------------------------
+
+def excel_bytes(sheets: dict[str, pd.DataFrame]) -> bytes:
+    """テスト用：{シート名: 表} から .xlsx のバイト列を作る（Excelで直したファイルの代わり）。"""
+    buffer = io.BytesIO()
+    with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
+        for name, table in sheets.items():
+            table.to_excel(writer, sheet_name=name, index=False)
+    return buffer.getvalue()
+
+
+def test_excel_round_trip():
+    """家計簿と固定費をExcelに書いて読み戻すと、同じ内容になる。日付はExcelの日付、金額は数値で書く。"""
+    df = d.load_sample(DATA_STUDENT)
+    data = d.to_excel_bytes(df, fixed_costs())
+    result = d.read_excel(data)
+    assert result.kakeibo.skipped == {} and result.fixed.skipped == {}
+    pd.testing.assert_frame_equal(result.kakeibo.df, df, check_dtype=False)
+    pd.testing.assert_frame_equal(result.fixed.df, fixed_costs(), check_dtype=False)
+
+    # 書いたファイルの中身：シート名、見出しの行の固定、日付と金額の型
+    book = openpyxl.load_workbook(io.BytesIO(data))
+    assert book.sheetnames == [d.SHEET_KAKEIBO, d.SHEET_FIXED]
+    sheet = book[d.SHEET_KAKEIBO]
+    assert sheet.freeze_panes == "A2"
+    assert [c.value for c in sheet[1]] == [COL_DATE, COL_KIND, COL_CATEGORY, COL_AMOUNT, COL_MEMO]
+    assert isinstance(sheet["A2"].value, datetime.datetime)
+    assert isinstance(sheet["D2"].value, int)
+
+
+def test_excel_empty_data():
+    """家計簿も固定費もないときは、見出しだけのシートのファイルになり、読み戻すと0件。"""
+    result = d.read_excel(d.to_excel_bytes(None, None))
+    assert result.kakeibo.df.empty
+    assert result.fixed is not None and result.fixed.df.empty
+
+
+def test_excel_edited_rows_are_checked_like_csv():
+    """Excelで直した行も、CSVと同じ確かめ方で読み飛ばし、理由ごとの件数を返す。"""
+    kakeibo_sheet = pd.DataFrame({
+        COL_DATE: [pd.Timestamp("2026-10-01"), "2026/10/02", "あいう"],
+        COL_KIND: ["支出", "収入", "支出"],
+        COL_CATEGORY: ["食料", "アルバイト", "食料"],
+        COL_AMOUNT: [1200, "55,000", 300],
+        COL_MEMO: ["", "", "日付が読めない"],
+    })
+    fixed_sheet = pd.DataFrame({COL_KIND: ["支出", "支出"], COL_CATEGORY: ["住居", "ごはん"],
+                                COL_AMOUNT: [48000, 100], COL_MEMO: ["家賃", "10大費目にない"]})
+    result = d.read_excel(excel_bytes({d.SHEET_KAKEIBO: kakeibo_sheet, d.SHEET_FIXED: fixed_sheet}))
+    assert result.kakeibo.df[COL_AMOUNT].tolist() == [1200, 55000]
+    assert result.kakeibo.skipped == {d.SKIP_DATE: 1}
+    assert result.fixed.df[COL_CATEGORY].tolist() == ["住居"]
+    assert result.fixed.skipped == {d.SKIP_CATEGORY_CPI: 1}
+
+
+def test_excel_without_fixed_sheet():
+    """「固定費」のシートがなくても、家計簿だけ読める（固定費は None）。"""
+    sheet = pd.DataFrame({COL_DATE: ["2026-10-01"], COL_KIND: ["支出"], COL_CATEGORY: ["食料"],
+                          COL_AMOUNT: [500], COL_MEMO: [""]})
+    result = d.read_excel(excel_bytes({d.SHEET_KAKEIBO: sheet}))
+    assert len(result.kakeibo.df) == 1
+    assert result.fixed is None
+
+
+def test_excel_missing_sheet_or_columns():
+    """「家計簿」のシートがない・列が足りない・Excelでないときは、分かりやすいエラーにする。"""
+    with pytest.raises(ValueError, match="「家計簿」のシートがありません"):
+        d.read_excel(excel_bytes({"Sheet1": pd.DataFrame({"a": [1]})}))
+    with pytest.raises(ValueError, match="「家計簿」のシート：日付・区分・費目・金額・メモの列が必要です（足りない列：区分）"):
+        d.read_excel(excel_bytes({d.SHEET_KAKEIBO: pd.DataFrame({COL_DATE: ["2026-10-01"], COL_CATEGORY: ["食料"],
+                                                                 COL_AMOUNT: [1]})}))
+    good = pd.DataFrame({COL_DATE: ["2026-10-01"], COL_KIND: ["支出"], COL_CATEGORY: ["食料"], COL_AMOUNT: [1]})
+    with pytest.raises(ValueError, match="「固定費」のシート：区分・費目・金額・メモの列が必要です（足りない列：金額）"):
+        d.read_excel(excel_bytes({d.SHEET_KAKEIBO: good,
+                                  d.SHEET_FIXED: pd.DataFrame({COL_KIND: ["支出"], COL_CATEGORY: ["住居"]})}))
+    with pytest.raises(ValueError, match="Excelファイルを読み取れませんでした"):
+        d.read_excel("日付,区分\n".encode("utf-8"))
+
+
+def test_upload_excel_loads_kakeibo_and_fixed():
+    """Excelをアップロードすると家計簿◯件・固定費◯件を読み込めると出し、「読み込む」で両方が入る。"""
+    data = d.to_excel_bytes(d.load_sample(DATA_STUDENT), fixed_costs())
+    at = open_input_page(DATA_STUDENT)
+    at.file_uploader(key=upload_key(at)).upload("kakeibo.xlsx", data,
+                                                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet").run()
+    assert not at.exception
+    n = len(d.load_sample(DATA_STUDENT))
+    assert f"家計簿 {n}件" in at.success[0].value and "固定費 3件" in at.success[0].value
+    assert at.session_state[KEY_USER_KAKEIBO] is None   # ボタンを押すまでは読み込まない
+    at.button(key="load_kakeibo").click().run()
+    assert not at.exception
+    assert len(at.session_state[KEY_USER_KAKEIBO]) == n
+    assert len(at.session_state[KEY_FIXED_COSTS]) == 3
+    assert at.session_state[KEY_DATA_CHOICE] == DATA_USER
+    # 手元のファイルと同じ内容なので、未ダウンロードの印は付けない
+    assert at.session_state[KEY_UNSAVED] is False and at.session_state[KEY_FIXED_UNSAVED] is False
+
+
+def test_upload_excel_with_empty_fixed_keeps_fixed():
+    """Excelの固定費のシートが空なら、今の固定費はそのまま（家計簿だけ読み込む）。"""
+    def setup(at):
+        at.session_state[KEY_FIXED_COSTS] = fixed_costs()
+
+    at = open_input_page(DATA_USER, setup)
+    data = d.to_excel_bytes(kakeibo([("2026-10-01", "支出", "食料", 500, "")]), None)
+    at.file_uploader(key=upload_key(at)).upload("k.xlsx", data, "application/octet-stream").run()
+    assert "固定費 0件（今の固定費はそのまま）" in at.success[0].value
+    at.button(key="load_kakeibo").click().run()
+    assert not at.exception
+    assert len(at.session_state[KEY_USER_KAKEIBO]) == 1
+    assert len(at.session_state[KEY_FIXED_COSTS]) == 3
+
+
+def test_excel_download_clears_both_flags():
+    """「家計簿と固定費をExcelでダウンロード」を押すと、家計簿と固定費の両方の未ダウンロードの印が消える。"""
+    def setup(at):
+        at.session_state[KEY_USER_KAKEIBO] = d.load_sample(DATA_STUDENT)
+        at.session_state[KEY_FIXED_COSTS] = fixed_costs()
+        at.session_state[KEY_UNSAVED] = True
+        at.session_state[KEY_FIXED_UNSAVED] = True
+
+    at = open_input_page(DATA_USER, setup)
+    assert any("Excel（またはCSV）でダウンロード" in w.value for w in at.sidebar.warning)
+    at.download_button(key="download_excel").click().run()
+    assert not at.exception
+    assert at.session_state[KEY_UNSAVED] is False and at.session_state[KEY_FIXED_UNSAVED] is False
+    assert not any("まだダウンロードしていない入力" in w.value for w in at.sidebar.warning)

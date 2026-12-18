@@ -5,10 +5,11 @@
 - 入力済みの内容を直す・消す・足す：その月のデータがあるときは、入力済みの表でセルを直したり行を消したりして「変更を保存」
 - 固定費の登録：家賃・スマホ代・サブスクなどを登録し、まだ入力していない月の表に最初から入れる
 - 保存前の入力は下書きとして session_state に残す（タブや別の画面へ移って戻っても消えない。保存したら下書きを消す）
-- CSVで保存・読み込み：自分のデータをダウンロード（利用者のPCに保存）、次回はアップロードで読み込む
+- ファイルで保存・読み込み：家計簿と固定費を1つのExcel（またはそれぞれCSV）でダウンロード（利用者のPCに保存）、
+  次回はアップロードで読み込む（.xlsx と .csv のどちらも読める）
 - 編集するのはいつも「自分のデータ」（サンプルは変わらない）。データはサーバーに保存しない
 
-計算（表から行を作る・入力済みの表で置きかえる・上書きと追加でまとめる・固定費の重複の確認・CSVの読み書き）は
+計算（表から行を作る・入力済みの表で置きかえる・上書きと追加でまとめる・固定費の重複の確認・ExcelとCSVの読み書き）は
 src/data_io.py、session_state の読み書き（下書きも）は src/state.py の関数を使う。
 使う部品：st.selectbox、st.date_input、st.number_input、st.text_input、st.data_editor、st.fragment、st.button、st.radio、
           st.file_uploader、st.download_button
@@ -35,6 +36,8 @@ from src.constants import (
 )
 from src.data_io import (
     EDIT_ID,
+    SHEET_FIXED,
+    SHEET_KAKEIBO,
     MERGE_APPEND,
     MERGE_MODES,
     add_fixed_costs,
@@ -48,10 +51,12 @@ from src.data_io import (
     merge_kakeibo,
     month_rows,
     months_in,
+    read_excel,
     read_fixed_costs_csv,
     read_kakeibo_csv,
     rows_from_editor,
     to_csv_bytes,
+    to_excel_bytes,
 )
 from src.state import (
     DRAFT_EDIT,
@@ -97,7 +102,9 @@ KEY_ADD_FIXED_ROW = "input_add_fixed_row"  # 固定費の「この行を足す�
 ENTRY_MONTH = "entry"                    # 1か月分の入力の入力欄の key の頭
 ENTRY_FIXED = "entry_fixed"              # 固定費の入力欄の key の頭
 KEY_APPLY_FIXED = "input_apply_fixed"
+KEY_DOWNLOAD_EXCEL = "download_excel"
 KEY_DOWNLOAD_KAKEIBO = "download_kakeibo"
+KEY_DOWNLOAD_FIXED_CSV = "download_fixed_csv"   # 「ファイルで保存・読み込み」の固定費のCSV
 KEY_UPLOAD_KAKEIBO = "upload_kakeibo"
 KEY_UPLOAD_MODE = "upload_mode"
 KEY_LOAD_KAKEIBO = "load_kakeibo"
@@ -331,7 +338,7 @@ def month_input_section(month: str, prefill: pd.DataFrame | None, has_month: boo
             text = f"{label}の{len(rows)}件を「自分のデータ」に保存しました（{mode}）。"
             if skipped:
                 text += skipped_text(skipped)
-            finish(text + "閉じる前に「CSVで保存・読み込み」からダウンロードしてください。", month)
+            finish(text + "閉じる前に「ファイルで保存・読み込み」からダウンロードしてください。", month)
 
 
 @st.fragment
@@ -379,7 +386,7 @@ def edit_section(month: str) -> None:
                 f"足した行：{result.added}）。")
         if result.skipped:
             text += skipped_text(result.skipped)
-        finish(text + "閉じる前に「CSVで保存・読み込み」からダウンロードしてください。", month)
+        finish(text + "閉じる前に「ファイルで保存・読み込み」からダウンロードしてください。", month)
 
 
 @st.fragment
@@ -437,7 +444,7 @@ def fixed_section() -> None:
         text = f"固定費を{len(new_fixed)}件保存しました。"
         if skipped:
             text += skipped_text(skipped)
-        set_message(text + "閉じる前に固定費のCSVもダウンロードしてください。")
+        set_message(text + "閉じる前に「ファイルで保存・読み込み」から、家計簿と一緒にExcelでダウンロードしてください。")
         st.rerun()
 
 
@@ -454,7 +461,7 @@ fixed = get_fixed_costs()
 version = get_editor_version()
 
 tab_month, tab_fixed, tab_csv = st.tabs(
-    ["1か月分の入力", "固定費の登録", "CSVで保存・読み込み"], key=KEY_INPUT_TABS, on_change="rerun"
+    ["1か月分の入力", "固定費の登録", "ファイルで保存・読み込み"], key=KEY_INPUT_TABS, on_change="rerun"
 )
 
 # =====================================================================
@@ -504,12 +511,13 @@ with tab_month:
                     st.info(f"同じ行がもうあるので、足す固定費はありません（{dup}件）。")
 
 # =====================================================================
-# 固定費の登録（家計簿とは別のCSVで保存する）
+# 固定費の登録（「ファイルで保存・読み込み」のExcelに家計簿と一緒に入る。固定費だけのCSVでも保存できる）
 # =====================================================================
 with tab_fixed:
     st.caption(
         "家賃・スマホ代・サブスク・仕送りなど、毎月決まった金額を登録しておくと、"
-        "まだ入力していない月の表に最初から入ります。固定費は家計簿とは別のCSVでダウンロードします。"
+        "まだ入力していない月の表に最初から入ります。固定費は「ファイルで保存・読み込み」のExcelに"
+        "家計簿と一緒に入ります（下のボタンで、固定費だけをCSVでダウンロードすることもできます）。"
     )
     fixed_section()
 
@@ -547,73 +555,148 @@ with tab_fixed:
                 st.rerun()
 
 # =====================================================================
-# CSVで保存（ダウンロード）・読み込み（アップロード）
+# ファイルで保存（ダウンロード）・読み込み（アップロード）：Excel（家計簿と固定費）と CSV
 # =====================================================================
-with tab_csv:
-    st.markdown("**ダウンロード（自分のPCに保存）**")
-    no_user_data = user_df is None or user_df.empty
+def mark_all_downloaded() -> None:
+    """Excel（家計簿と固定費）をダウンロードしたとき、家計簿と固定費の両方の未ダウンロードの印を消す。"""
+    mark_downloaded()
+    mark_fixed_downloaded()
+
+
+def overlap_mode(new_months: list[str]) -> str:
+    """読み込む家計簿の月が自分のデータにもうあれば、上書きか追加かを選ぶ欄を出し、選んだ方を返す。"""
+    overlap = sorted(set(new_months) & set(months_in(user_df)))
+    if not overlap:
+        return MERGE_APPEND
+    st.warning(
+        f"自分のデータにもうある月が{len(overlap)}か月あります"
+        f"（{'、'.join(month_label(m) for m in overlap[:6])}{' など' if len(overlap) > 6 else ''}）。"
+        "読み込みのしかたを選んでください。"
+    )
+    return st.radio("同じ月のデータの扱い", MERGE_MODES, index=1, horizontal=True,
+                    help=MODE_HELP, key=KEY_UPLOAD_MODE)
+
+
+def kakeibo_summary(df: pd.DataFrame) -> str:
+    """家計簿の件数と期間の文（例：「家計簿 120件（2026年1月〜2026年10月、10か月分）」）。"""
+    months = months_in(df)
+    return f"家計簿 {len(df)}件（{month_label(months[0])}〜{month_label(months[-1])}、{len(months)}か月分）"
+
+
+def load_files(kakeibo_df: pd.DataFrame, fixed_df: pd.DataFrame | None, mode: str) -> None:
+    """読み込んだ家計簿（と固定費）を反映して描き直す（「読み込む」を押したとき）。
+
+    - 家計簿：自分のデータがなければそのまま入れる（手元のファイルと同じなので未ダウンロードの印は付けない）。
+      あれば、上書きか追加でまとめる。行がなければ家計簿は変えない
+    - 固定費：行があれば今の固定費と置きかえる（ファイルと同じなので未ダウンロードの印は付けない）。
+      None（CSV・固定費のシートがない）や空なら、今の固定費はそのまま
+    """
+    reset_editors()   # ファイルの選択欄と入力の表を新しくする
+    parts = []
+    if fixed_df is not None and not fixed_df.empty:
+        set_fixed_costs(fixed_df, unsaved=False)
+        clear_drafts(DRAFT_FIXED)   # 固定費を置きかえるので、固定費の表の下書きも消す
+        parts.append(f"固定費 {len(fixed_df)}件")
+    if kakeibo_df.empty:
+        set_message(f"{'・'.join(parts)}を読み込みました。")
+        st.rerun()
+    clear_drafts(DRAFT_EDIT)   # 自分のデータが変わるので、入力済みの表の下書きを消す
     if no_user_data:
-        st.caption("自分のデータはまだありません。入力するか、前にダウンロードしたCSVを読み込んでください。")
+        set_user_kakeibo(kakeibo_df, unsaved=False)
+        finish(f"{'・'.join([f'家計簿 {len(kakeibo_df)}件'] + parts)}を読み込みました。")
     else:
-        user_months = months_in(user_df)
+        set_user_kakeibo(merge_kakeibo(user_df, kakeibo_df, mode))
+        finish(f"{'・'.join([f'家計簿 {len(kakeibo_df)}件（{mode}）'] + parts)}を読み込みました。")
+
+
+with tab_csv:
+    today = pd.Timestamp.today()
+    no_user_data = user_df is None or user_df.empty
+
+    st.markdown("**ダウンロード（自分のPCに保存）**")
+    if no_user_data:
+        st.caption("自分のデータはまだありません。入力するか、前にダウンロードしたファイルを読み込んでください。")
+    else:
         st.caption(
-            f"自分のデータ：{len(user_df)}件（{month_label(user_months[0])}〜{month_label(user_months[-1])}）。"
+            f"自分のデータ：{kakeibo_summary(user_df)}、固定費 {len(fixed)}件。"
             "データはサーバーに保存されないので、閉じる前にダウンロードしてください。"
         )
+    # いちばん上：家計簿と固定費を1つのExcelファイルで
     st.download_button(
+        "家計簿と固定費をExcelでダウンロード",
+        data=to_excel_bytes(user_df, fixed),
+        file_name=f"kakeibo_{today:%Y%m%d}.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        on_click=mark_all_downloaded,
+        disabled=no_user_data and fixed.empty,
+        type="primary",
+        icon=":material/download:",
+        key=KEY_DOWNLOAD_EXCEL,
+    )
+    st.caption(f"シート「{SHEET_KAKEIBO}」と「{SHEET_FIXED}」が入った1つのファイルです。Excelで直して、また読み込めます。")
+
+    # これまでのCSV（家計簿と固定費は別のファイル）
+    st.markdown("CSVでダウンロード（家計簿と固定費は別のファイル）")
+    csv_kakeibo, csv_fixed = st.columns(2)
+    csv_kakeibo.download_button(
         "家計簿をCSVでダウンロード",
         data=b"" if no_user_data else to_csv_bytes(user_df),
-        file_name=f"kakeibo_{pd.Timestamp.today():%Y%m%d}.csv",
+        file_name=f"kakeibo_{today:%Y%m%d}.csv",
         mime="text/csv",
         on_click=mark_downloaded,
         disabled=no_user_data,
-        type="primary",
         key=KEY_DOWNLOAD_KAKEIBO,
     )
+    csv_fixed.download_button(
+        "固定費をCSVでダウンロード",
+        data=fixed_costs_to_csv_bytes(fixed),
+        file_name=f"fixed_costs_{today:%Y%m%d}.csv",
+        mime="text/csv",
+        on_click=mark_fixed_downloaded,
+        disabled=fixed.empty,
+        key=KEY_DOWNLOAD_FIXED_CSV,
+    )
 
-    st.markdown("**読み込み（前にダウンロードしたCSV）**")
+    st.markdown("**読み込み（前にダウンロードしたファイル）**")
     uploaded = st.file_uploader(
-        "家計簿のCSVを選ぶ（日付・区分・費目・金額・メモの列。UTF-8 か Shift_JIS）",
-        type=["csv"],
+        "Excel（.xlsx：家計簿と固定費）か、家計簿のCSV（日付・区分・費目・金額・メモの列。UTF-8 か Shift_JIS）を選ぶ",
+        type=["xlsx", "csv"],
         key=f"{KEY_UPLOAD_KAKEIBO}_{version}",
     )
     if uploaded is not None:
+        is_excel = uploaded.name.lower().endswith(".xlsx")
         try:
-            result = read_kakeibo_csv(uploaded)
+            if is_excel:
+                excel = read_excel(uploaded)
+                kakeibo_result, fixed_result = excel.kakeibo, excel.fixed
+            else:
+                kakeibo_result, fixed_result = read_kakeibo_csv(uploaded), None
         except ValueError as e:
             st.error(str(e))
         else:
-            if result.skipped:
-                st.warning(skipped_text(result.skipped))
-            if result.df.empty:
+            # 読み飛ばした行（シートごと）
+            for sheet, res in [(SHEET_KAKEIBO, kakeibo_result), (SHEET_FIXED, fixed_result)]:
+                if res is not None and res.skipped:
+                    st.warning(f"{sheet}：{skipped_text(res.skipped)}" if is_excel else skipped_text(res.skipped))
+            fixed_rows = None if fixed_result is None else fixed_result.df
+            has_fixed = fixed_rows is not None and not fixed_rows.empty
+            if kakeibo_result.df.empty and not has_fixed:
                 st.error("読み込める行がありません。")
             else:
-                new_months = months_in(result.df)
-                st.success(
-                    f"CSVを確認しました。{len(result.df)}件（{month_label(new_months[0])}〜"
-                    f"{month_label(new_months[-1])}、{len(new_months)}か月分）を読み込めます。"
-                    "「読み込む」を押すと「自分のデータ」に入ります。"
-                )
-                upload_mode = MERGE_APPEND
-                overlap = sorted(set(new_months) & set(months_in(user_df)))
-                if overlap:
-                    st.warning(
-                        f"自分のデータにもうある月が{len(overlap)}か月あります"
-                        f"（{'、'.join(month_label(m) for m in overlap[:6])}{' など' if len(overlap) > 6 else ''}）。"
-                        "読み込みのしかたを選んでください。"
-                    )
-                    upload_mode = st.radio("同じ月のデータの扱い", MERGE_MODES, index=1, horizontal=True,
-                                           help=MODE_HELP, key=KEY_UPLOAD_MODE)
+                # 読み込む前に、家計簿◯件・固定費◯件を読み込めることを出す
+                parts = []
+                if not kakeibo_result.df.empty:
+                    parts.append(kakeibo_summary(kakeibo_result.df))
+                if is_excel:
+                    parts.append(f"固定費 {len(fixed_rows)}件" if has_fixed else "固定費 0件（今の固定費はそのまま）")
+                text = f"{'Excel' if is_excel else 'CSV'}を確認しました。{'・'.join(parts)}を読み込めます。"
+                text += "「読み込む」を押すと、家計簿は「自分のデータ」に入ります。"
+                if has_fixed:
+                    text += "固定費は今の固定費と置きかえます。"
+                st.success(text)
+                mode = MERGE_APPEND if kakeibo_result.df.empty else overlap_mode(months_in(kakeibo_result.df))
                 # 画面が動き直すたびに同じファイルを何度も読み込まないように、ボタンを押したときだけ反映する
                 if st.button("読み込む", key=KEY_LOAD_KAKEIBO, type="primary"):
-                    reset_editors()   # ファイルの選択欄と入力の表を新しくする
-                    clear_drafts(DRAFT_EDIT)   # 自分のデータが変わるので、入力済みの表の下書きを消す
-                    if no_user_data:
-                        # 手元のファイルと同じ内容なので、未ダウンロードの印は付けない
-                        set_user_kakeibo(result.df, unsaved=False)
-                        finish(f"{len(result.df)}件を読み込みました。")
-                    else:
-                        set_user_kakeibo(merge_kakeibo(user_df, result.df, upload_mode))
-                        finish(f"{len(result.df)}件を読み込みました（{upload_mode}）。")
+                    load_files(kakeibo_result.df, fixed_rows, mode)
 
     # TODO（Cの明細CSVの取り込みができたらつなぐ）：銀行・カードの明細CSVの取り込み（src/statement_import.py）
