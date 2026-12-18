@@ -4,9 +4,12 @@
 
 - CSVの読み込み：UTF-8（BOM付き）・Shift_JIS・列が足りない・読めない値の行
 - 表から行を作る・上書きと追加のまとめ方・固定費の重複の確認・固定費CSVの書き出しと読み込み
+- 入力済みの表で直す・消す・足す（apply_month_edit）、日付に最初からその月の1日を入れる
 - 画面（AppTest）：3通りのデータで例外が出ない、CSVのアップロード、ダウンロードで未ダウンロードの印が消える、
-  固定費を入れた表をそのまま保存できる
-  （AppTest では st.data_editor のセルを編集できないので、表から行を作る処理は関数のテストで確かめる）
+  固定費を入れた表をそのまま保存できる、保存前の下書きが別の画面から戻っても残り、保存すると消える、
+  入力済みの表の下書きを「変更を保存」で保存できる
+  （AppTest では st.data_editor のセルを編集できないので、表から行を作る処理は関数のテストで確かめ、
+   画面のテストでは、直したあとの表を下書きとして session_state に入れて確かめる）
 """
 
 import pandas as pd
@@ -27,7 +30,10 @@ from src.constants import (
     SAMPLE_FILES,
 )
 from src.state import (
+    DRAFT_EDIT,
+    DRAFT_EXPENSE,
     KEY_DATA_CHOICE,
+    KEY_DRAFTS,
     KEY_EDITOR_VERSION,
     KEY_FIXED_COSTS,
     KEY_FIXED_UNSAVED,
@@ -35,6 +41,7 @@ from src.state import (
     KEY_UNSAVED,
     KEY_USER_KAKEIBO,
     WIDGET_DATA_CHOICE,
+    draft_name,
 )
 
 MAIN_PATH = ROOT_DIR / "main.py"
@@ -230,6 +237,66 @@ def test_clean_fixed_costs():
     assert skipped == {d.SKIP_CATEGORY_CPI: 1}
 
 
+def test_editor_table_month_default_date():
+    """年月を渡すと、日付に最初からその月の1日を入れる。固定費がなければ、日付だけ入れた空の行を1行作る。"""
+    empty = d.editor_table(None, "支出", "2026-10")
+    assert len(empty) == 1
+    assert empty[COL_DATE].tolist() == [pd.Timestamp("2026-10-01")]
+    assert empty[COL_AMOUNT].isna().all()
+    with_fixed = d.editor_table(fixed_costs(), "支出", "2026-10")
+    assert len(with_fixed) == 2
+    assert (with_fixed[COL_DATE] == pd.Timestamp("2026-10-01")).all()
+    # 日付だけ入れた空の行は、金額が空なので保存しない
+    rows, skipped = d.rows_from_editor(d.editor_table(None, "収入", "2026-10"), empty, "2026-10")
+    assert rows.empty and skipped == {}
+
+
+def test_apply_month_edit_counts():
+    """入力済みの表で直す・消す・足すと、その月だけを置きかえ、直した・消した・足した行と読み飛ばしを数える。"""
+    existing = kakeibo([
+        ("2026-09-30", "支出", "食料", 100, "9月はそのまま"),
+        ("2026-10-01", "収入", "アルバイト", 50000, "バイト"),
+        ("2026-10-05", "支出", "食料", 800, "スーパー"),
+        ("2026-10-10", "支出", "教養娯楽", 1500, "映画"),
+    ])
+    table = d.edit_table(existing, "2026-10")
+    assert table[d.EDIT_ID].tolist() == [0, 1, 2]
+    table.loc[1, COL_AMOUNT] = 900                      # 直す
+    table = table.drop(index=2)                         # 消す（映画）
+    added = pd.DataFrame({
+        COL_DATE: [pd.Timestamp("2026-10-20"), pd.NaT, pd.Timestamp("2026-10-21"), pd.NaT],
+        COL_KIND: ["支出", "支出", "支出", "支出"],
+        COL_CATEGORY: ["交通・通信", None, "給与", "食料"],
+        COL_AMOUNT: pd.array([3000, pd.NA, 100, pd.NA], dtype="Int64"),
+        COL_MEMO: ["スマホ", "", "支出なのに収入の費目", "金額が空"],
+        d.EDIT_ID: pd.array([pd.NA] * 4, dtype="Int64"),
+    })
+    table = pd.concat([table, added], ignore_index=True)
+    result = d.apply_month_edit(existing, table, "2026-10")
+    assert (result.changed, result.deleted, result.added) == (1, 1, 1)
+    # 何も入れていない行は数えず、使えない行は理由ごとに数える
+    assert result.skipped == {d.SKIP_CATEGORY_CPI: 1, d.SKIP_AMOUNT_EMPTY: 1}
+    assert result.df[COL_MEMO].tolist() == ["9月はそのまま", "バイト", "スーパー", "スマホ"]
+    assert result.df[COL_AMOUNT].tolist() == [100, 50000, 900, 3000]
+
+
+def test_apply_month_edit_no_change_and_empty_date():
+    """何も直さなければ全部0。日付を空にした行はその月の1日、全部消すとその月の行がなくなる。"""
+    existing = kakeibo([("2026-10-05", "支出", "食料", 800, "スーパー"), ("2026-11-01", "支出", "食料", 1, "11月")])
+    table = d.edit_table(existing, "2026-10")
+    result = d.apply_month_edit(existing, table, "2026-10")
+    assert (result.changed, result.deleted, result.added, result.skipped) == (0, 0, 0, {})
+
+    table.loc[0, COL_DATE] = pd.NaT
+    moved = d.apply_month_edit(existing, table, "2026-10")
+    assert moved.changed == 1
+    assert moved.df[COL_DATE].dt.strftime("%Y-%m-%d").tolist() == ["2026-10-01", "2026-11-01"]
+
+    removed = d.apply_month_edit(existing, table.iloc[0:0], "2026-10")
+    assert removed.deleted == 1
+    assert removed.df[COL_MEMO].tolist() == ["11月"]
+
+
 # ---------------------------------------------------------------------
 # 画面（AppTest）
 # ---------------------------------------------------------------------
@@ -341,7 +408,7 @@ def test_fixed_costs_prefill_and_save():
     at = open_input_page(DATA_STUDENT, setup)
     month = at.session_state[KEY_INPUT_MONTH]
     assert len(at.data_editor) >= 2
-    at.button(key=f"FormSubmitter:month_form_{month}_0-この月の分を保存").click().run()
+    at.button(key="input_save_month").click().run()
     assert not at.exception
     saved = at.session_state[KEY_USER_KAKEIBO]
     assert len(saved) == 3
@@ -372,3 +439,154 @@ def test_fixed_costs_upload_and_download_flag():
     assert any("まだダウンロードしていない入力" in w.value for w in at.sidebar.warning)
     at.download_button(key="download_fixed").click().run()
     assert at.session_state[KEY_FIXED_UNSAVED] is False
+
+
+def last_month() -> str:
+    """入力画面の年月の初期値（先月）。"""
+    return d.input_month_options()[1]
+
+
+def editor_amounts(at: AppTest) -> list[list]:
+    """画面の入力の表（st.data_editor）ごとの金額の一覧。"""
+    return [ed.value[COL_AMOUNT].dropna().astype(int).tolist() for ed in at.data_editor]
+
+
+def test_draft_survives_page_switch_and_is_saved():
+    """保存前の入力（下書き）は、別の画面へ行って戻っても表に残り、保存すると自分のデータに入って下書きは消える。"""
+    month = last_month()
+    draft = d.editor_table(None, "支出", month)
+    draft.loc[0, [COL_CATEGORY, COL_AMOUNT, COL_MEMO]] = ["食料", 1200, "下書き"]
+    name = draft_name(DRAFT_EXPENSE, month)
+
+    def setup(at):
+        # 支出の表に入力して、まだ保存していない状態にする
+        at.session_state[KEY_DRAFTS] = {name: draft}
+
+    at = open_input_page(DATA_USER, setup)
+    assert not at.exception
+    assert any("まだ保存していない入力があります" in w.value for w in at.warning)
+    assert [1200] in editor_amounts(at)
+
+    # 別の画面へ行って戻っても残る
+    at.switch_page("app_pages/home.py").run()
+    at.switch_page(INPUT_PAGE).run()
+    assert not at.exception
+    assert [1200] in editor_amounts(at)
+    assert any("まだ保存していない入力があります" in w.value for w in at.warning)
+
+    # 保存すると自分のデータに入り、下書きは消える
+    at.button(key="input_save_month").click().run()
+    assert not at.exception
+    saved = at.session_state[KEY_USER_KAKEIBO]
+    assert saved[COL_MEMO].tolist() == ["下書き"]
+    assert saved[COL_DATE].tolist() == [pd.Timestamp(f"{month}-01")]
+    assert name not in at.session_state[KEY_DRAFTS]
+    assert not any("まだ保存していない入力があります" in w.value for w in at.warning)
+
+
+def test_edit_existing_rows_and_save():
+    """入力済みの表を直した内容（下書き）を「変更を保存」で保存すると、その月だけが置きかわり、数をお知らせに出す。"""
+    month = last_month()
+    existing = kakeibo([
+        (f"{month}-03", "支出", "食料", 800, "スーパー"),
+        (f"{month}-10", "支出", "教養娯楽", 1500, "映画"),
+    ])
+    edited = d.edit_table(existing, month)
+    edited.loc[0, COL_AMOUNT] = 950          # 直す
+    edited = edited.drop(index=1)            # 消す
+
+    def setup(at):
+        at.session_state[KEY_USER_KAKEIBO] = existing
+        at.session_state[KEY_DRAFTS] = {draft_name(DRAFT_EDIT, month): edited}
+
+    at = open_input_page(DATA_USER, setup)
+    assert not at.exception
+    assert any("入力済みの内容" in m.value for m in at.markdown)
+    assert any("「変更を保存」を押して" in w.value for w in at.warning)
+    at.button(key="input_save_edit").click().run()
+    assert not at.exception
+    saved = at.session_state[KEY_USER_KAKEIBO]
+    assert saved[COL_AMOUNT].tolist() == [950]
+    assert at.session_state[KEY_UNSAVED] is True
+    assert at.session_state[KEY_DATA_CHOICE] == DATA_USER
+    assert "直した行：1、消した行：1、足した行：0" in at.success[0].value
+
+
+def test_edit_existing_without_change():
+    """入力済みの表を何も直さずに「変更を保存」を押すと、「変更はありません」と出して何も変えない。"""
+    month = last_month()
+    existing = kakeibo([(f"{month}-03", "支出", "食料", 800, "スーパー")])
+
+    def setup(at):
+        at.session_state[KEY_USER_KAKEIBO] = existing
+        at.session_state[KEY_UNSAVED] = False
+
+    at = open_input_page(DATA_USER, setup)
+    at.button(key="input_save_edit").click().run()
+    assert not at.exception
+    assert any("変更はありません" in i.value for i in at.info)
+    assert at.session_state[KEY_UNSAVED] is False
+
+
+def test_append_rows_drops_blank_rows():
+    """表に行を足すとき、何も入れていない行（日付だけの最初の行など）は除く。"""
+    table = d.editor_table(None, "支出", "2026-10")            # 日付だけの空の行
+    row = pd.DataFrame({COL_DATE: [pd.Timestamp("2026-10-05")], COL_CATEGORY: ["食料"],
+                        COL_AMOUNT: [800], COL_MEMO: [""]})
+    out = d.append_rows(table, row)
+    assert out[COL_AMOUNT].tolist() == [800]
+    out2 = d.append_rows(out, row.assign(**{COL_AMOUNT: 300}))
+    assert out2[COL_AMOUNT].tolist() == [800, 300]
+
+
+def test_entry_fields_add_rows_and_save():
+    """入力欄（クリックで入れられる欄）で1行ずつ足すと表の下書きに入り、「この月の分を保存」で保存できる。"""
+    month = last_month()
+    at = open_input_page(DATA_USER)
+
+    # 費目を選ばずに足そうとすると注意を出す
+    at.number_input(key="entry_amount_0").set_value(1200).run()
+    at.button(key="input_add_row").click().run()
+    assert not at.exception
+    assert any("費目を選んでください" in w.value for w in at.warning)
+
+    # 支出：食料 1,200円
+    at.selectbox(key="entry_category_支出_0").select("食料").run()
+    at.button(key="input_add_row").click().run()
+    assert not at.exception
+    assert [1200] in editor_amounts(at)
+    assert any("まだ保存していない入力があります" in w.value for w in at.warning)
+    # 足したあとは費目・金額・メモの欄が空に戻る（番号が変わる）
+    assert at.number_input(key="entry_amount_1").value is None
+
+    # 収入：アルバイト 50,000円（10日）
+    at.radio(key="entry_kind").set_value("収入").run()
+    at.date_input(key=f"entry_date_{month}").set_value(pd.Timestamp(f"{month}-10").date()).run()
+    at.selectbox(key="entry_category_収入_1").select("アルバイト").run()
+    at.number_input(key="entry_amount_1").set_value(50000).run()
+    at.text_input(key="entry_memo_1").input("バイト代").run()
+    at.button(key="input_add_row").click().run()
+    assert not at.exception
+    assert [50000] in editor_amounts(at) and [1200] in editor_amounts(at)
+
+    at.button(key="input_save_month").click().run()
+    assert not at.exception
+    saved = at.session_state[KEY_USER_KAKEIBO]
+    assert sorted(saved[COL_AMOUNT].tolist()) == [1200, 50000]
+    income = saved[saved[COL_KIND] == "収入"].iloc[0]
+    assert income[COL_DATE] == pd.Timestamp(f"{month}-10")
+    assert income[COL_MEMO] == "バイト代"
+
+
+def test_fixed_entry_fields_add_row():
+    """固定費のタブでも、入力欄で1行足して「固定費を保存」で保存できる。"""
+    at = open_input_page(DATA_USER)
+    at.selectbox(key="entry_fixed_category_支出_0").select("住居").run()
+    at.number_input(key="entry_fixed_amount_0").set_value(48000).run()
+    at.button(key="input_add_fixed_row").click().run()
+    assert not at.exception
+    at.button(key="input_save_fixed").click().run()
+    assert not at.exception
+    fixed = at.session_state[KEY_FIXED_COSTS]
+    assert fixed[COL_CATEGORY].tolist() == ["住居"]
+    assert fixed[COL_AMOUNT].tolist() == [48000]

@@ -57,6 +57,10 @@ SKIP_KIND = "区分が「収入」「支出」以外"
 SKIP_CATEGORY_EMPTY = "費目が空"
 SKIP_CATEGORY_CPI = "支出の費目が10大費目にない"
 SKIP_DATE_MONTH = "日付が入力する年月の外"
+SKIP_AMOUNT_EMPTY = "金額が空"
+
+# ---- 入力済みの表（st.data_editor で直す・消す・足す）の、元の行を見分ける列（画面には出さない） ----
+EDIT_ID = "_元の行"
 
 
 class ReadResult(NamedTuple):
@@ -184,20 +188,27 @@ def _text(series: pd.Series) -> pd.Series:
     return series.astype(object).where(series.notna(), "").astype(str).str.strip()
 
 
-def _clean_rows(df: pd.DataFrame, with_date: bool) -> tuple[pd.DataFrame, dict[str, int]]:
-    """行を1つずつ確かめ、使える行だけを型をそろえて返す。
+class _Checked(NamedTuple):
+    """_check_rows の結果：行ごとの使えない理由と、型をそろえた列（どれも df と同じ行番号）。"""
 
-    除く行（理由は最初に当てはまったもの1つを数える）：
-    日付が読めない（with_date のときだけ）、金額が読めない、金額が範囲外、
-    区分が「収入」「支出」以外、費目が空、支出の費目が10大費目にない
+    reason: pd.Series     # 使えない理由（空文字なら使える行）
+    kind: pd.Series
+    category: pd.Series
+    amount: pd.Series     # 数値（読めない値は NaN）
+    memo: pd.Series
+    date: pd.Series | None
+
+
+def _check_rows(df: pd.DataFrame, with_date: bool) -> _Checked:
+    """行を1つずつ確かめ、行ごとの使えない理由と、型をそろえた列を返す（_clean_rows の中身）。
+
+    理由（最初に当てはまったもの1つ）：日付が読めない（with_date のときだけ）、金額が読めない、
+    金額が範囲外、区分が「収入」「支出」以外、費目が空、支出の費目が10大費目にない
 
     Args:
-        df: 区分・費目・金額（・メモ・日付）の列があるDataFrame
+        df: 区分・費目・金額（・メモ・日付）の列があるDataFrame（行番号は 0 からの連番にしておく）
         with_date: True なら日付の列も確かめる（家計簿）。False なら日付なし（固定費）
-    Returns:
-        (使える行のDataFrame, {理由: 件数})
     """
-    df = df.reset_index(drop=True)
     memo = _text(df[COL_MEMO]) if COL_MEMO in df.columns else pd.Series("", index=df.index)
     kind = _text(df[COL_KIND])
     category = _text(df[COL_CATEGORY])
@@ -210,11 +221,25 @@ def _clean_rows(df: pd.DataFrame, with_date: bool) -> tuple[pd.DataFrame, dict[s
     reason[~kind.isin(KINDS)] = SKIP_KIND
     reason[amount.notna() & ((amount < AMOUNT_MIN) | (amount > AMOUNT_MAX))] = SKIP_AMOUNT_RANGE
     reason[amount.isna()] = SKIP_AMOUNT
+    date = None
     if with_date:
         # 日付は "2026-11-01" のほか、Excelで保存した "2026/11/01" なども読む
         date = pd.to_datetime(_text(df[COL_DATE]), errors="coerce", format="mixed")
         reason[date.isna()] = SKIP_DATE
+    return _Checked(reason, kind, category, amount, memo, date)
 
+
+def _clean_rows(df: pd.DataFrame, with_date: bool) -> tuple[pd.DataFrame, dict[str, int]]:
+    """行を1つずつ確かめ、使える行だけを型をそろえて返す（理由は _check_rows）。
+
+    Args:
+        df: 区分・費目・金額（・メモ・日付）の列があるDataFrame
+        with_date: True なら日付の列も確かめる（家計簿）。False なら日付なし（固定費）
+    Returns:
+        (使える行のDataFrame, {理由: 件数})
+    """
+    df = df.reset_index(drop=True)
+    reason, kind, category, amount, memo, date = _check_rows(df, with_date)
     ok = reason == ""
     out = pd.DataFrame({
         COL_KIND: kind[ok],
@@ -293,26 +318,53 @@ def read_kakeibo_csv(file) -> ReadResult:
     return ReadResult(df, skipped)
 
 
-def editor_table(fixed: pd.DataFrame | None, kind: str) -> pd.DataFrame:
+def editor_table(fixed: pd.DataFrame | None, kind: str, month: str | None = None) -> pd.DataFrame:
     """入力の表（st.data_editor）に最初に入れておく行を返す。
 
     Args:
-        fixed: 固定費のDataFrame（区分・費目・金額・メモ）。None や空なら空の表
+        fixed: 固定費のDataFrame（区分・費目・金額・メモ）。None や空なら固定費の行はなし
         kind: 表の区分（"収入" か "支出"）。その区分の固定費だけを入れる
+        month: 入力する年月（"YYYY-MM"）。渡すと日付にその月の1日を入れ、固定費の行がなければ
+            日付だけ入れた空の行を1行作る（入力する年月を選んだので、日付にも最初から年月を入れる）。
+            省略すると日付は空（空のまま保存するとその月の1日になる）
     Returns:
-        日付・費目・金額・メモの列のDataFrame（日付は空。金額は空を入れられる整数の型 Int64）
+        日付・費目・金額・メモの列のDataFrame（金額は空を入れられる整数の型 Int64）
     """
     if fixed is None or fixed.empty:
         rows = pd.DataFrame(columns=EDITOR_COLUMNS)
     else:
         rows = fixed.loc[fixed[COL_KIND] == kind, EDITOR_COLUMNS]
+    if month is not None and rows.empty:
+        rows = pd.DataFrame({COL_CATEGORY: [None], COL_AMOUNT: [pd.NA], COL_MEMO: [""]})
+    first_day = pd.NaT if month is None else pd.Timestamp(f"{month}-01")
     return pd.DataFrame({
-        # 日付は空にしておく（空のまま保存するとその月の1日になる）
-        COL_DATE: pd.Series(pd.NaT, index=range(len(rows)), dtype="datetime64[ns]"),
+        COL_DATE: pd.Series(first_day, index=range(len(rows)), dtype="datetime64[ns]"),
         COL_CATEGORY: rows[COL_CATEGORY].astype(object).to_numpy(),
         COL_AMOUNT: pd.array(rows[COL_AMOUNT].to_numpy(), dtype="Int64"),
         COL_MEMO: rows[COL_MEMO].astype(object).to_numpy(),
     })
+
+
+def append_rows(table: pd.DataFrame, rows: pd.DataFrame) -> pd.DataFrame:
+    """入力の表の最後に行を足して返す（入力欄の「この行を足す」で使う）。
+
+    何も入れていない行（金額・費目・メモが空。最初から出している、日付だけの行など）は先に除く。
+
+    Args:
+        table: 今の表（st.data_editor の中身）
+        rows: 足す行（table と同じ列）
+    Returns:
+        行を足した表（金額は空を入れられる整数の型 Int64）
+    """
+    amount = _to_number(table[COL_AMOUNT])
+    blank = amount.isna() & (_text(table[COL_CATEGORY]) == "")
+    if COL_MEMO in table.columns:
+        blank &= _text(table[COL_MEMO]) == ""
+    out = pd.concat([table[~blank], rows], ignore_index=True)
+    out[COL_AMOUNT] = pd.array(_to_number(out[COL_AMOUNT]).round().to_numpy(), dtype="Int64")
+    if COL_DATE in out.columns:
+        out[COL_DATE] = pd.to_datetime(out[COL_DATE])
+    return out
 
 
 def rows_from_editor(
@@ -358,6 +410,112 @@ def rows_from_editor(
     if outside.any():
         skipped[SKIP_DATE_MONTH] = int(outside.sum())
     return out, skipped
+
+
+class MonthEdit(NamedTuple):
+    """入力済みの表を保存した結果（apply_month_edit の戻り値）。"""
+
+    df: pd.DataFrame          # 保存したあとの自分のデータ（ほかの月はそのまま）
+    changed: int              # 直した行の数
+    deleted: int              # 消した行の数
+    added: int                # 足した行の数
+    skipped: dict[str, int]   # 読み飛ばした行の {理由: 件数}（なければ空）
+
+
+def edit_table(df: pd.DataFrame | None, month: str) -> pd.DataFrame:
+    """ある月の入力済みの行を、直す・消す・足すための表（st.data_editor）にして返す。
+
+    元の行を見分けるために、元の行番号を EDIT_ID の列に入れる（画面では隠す。足した行は空になる）。
+
+    Args:
+        df: 自分のデータ（None ならまだない）
+        month: 年月（"YYYY-MM"）
+    Returns:
+        日付・区分・費目・金額・メモ・EDIT_ID の列のDataFrame（金額は空を入れられる整数の型 Int64）
+    """
+    rows = month_rows(df, month)
+    table = rows[[COL_DATE, COL_KIND, COL_CATEGORY, COL_AMOUNT, COL_MEMO]].copy()
+    table[COL_AMOUNT] = pd.array(table[COL_AMOUNT].to_numpy(), dtype="Int64")
+    table[EDIT_ID] = pd.array(range(len(table)), dtype="Int64")
+    return table
+
+
+def apply_month_edit(df: pd.DataFrame | None, edited: pd.DataFrame, month: str) -> MonthEdit:
+    """入力済みの表（edit_table を st.data_editor で直したもの）で、その月の行を置きかえる。
+
+    - ほかの月の行は変えない
+    - 何も入れていない行（「＋」で足して何も書かなかった行）は何も言わずに除く
+    - 金額が空の行、支出なのに収入の費目を選んだ行など、使えない行は除いて理由ごとの件数を返す
+      （固定費の clean_fixed_costs と同じ考え方。除いた行は保存しないので、元の行なら消える）
+    - 日付が空の行はその月の1日にし、その月の外の日付の行は除く
+    - 直した行・消した行・足した行の数を数える
+      （直した行＝元の行のうち、日付・区分・費目・金額・メモのどれかが変わった行）
+
+    Args:
+        df: 今の自分のデータ（None ならまだない）
+        edited: 直したあとの表（日付・区分・費目・金額・メモ・EDIT_ID）
+        month: 年月（"YYYY-MM"）
+    Returns:
+        MonthEdit(保存したあとの自分のデータ, 直した数, 消した数, 足した数, {理由: 件数})
+    """
+    original = month_rows(df, month)
+    table = edited.reset_index(drop=True).copy()
+    if EDIT_ID not in table.columns:
+        table[EDIT_ID] = pd.NA
+    ids = pd.to_numeric(table[EDIT_ID], errors="coerce")
+    amount = _to_number(table[COL_AMOUNT])
+    category = _text(table[COL_CATEGORY])
+    memo = _text(table[COL_MEMO]) if COL_MEMO in table.columns else pd.Series("", index=table.index)
+
+    # 何も入れていない足した行は、入力しなかった行として何も言わずに除く
+    blank = ids.isna() & amount.isna() & (category == "") & (memo == "")
+    # 金額が空の行は読み飛ばして数える
+    no_amount = ~blank & amount.isna()
+
+    # 日付：空ならその月の1日にする。その月の外の日付の行は除く
+    first_day = pd.Timestamp(f"{month}-01")
+    date = pd.to_datetime(table[COL_DATE], errors="coerce").fillna(first_day)
+    outside = ~blank & ~no_amount & (date.dt.strftime("%Y-%m") != month)
+    table[COL_DATE] = date.dt.strftime("%Y-%m-%d")
+
+    # 区分・費目・金額などを確かめる（理由は _check_rows）
+    checked = _check_rows(table, with_date=True)
+    reason = checked.reason.copy()
+    reason[outside] = SKIP_DATE_MONTH
+    reason[no_amount] = SKIP_AMOUNT_EMPTY
+    reason[blank] = ""
+    ok = (reason == "") & ~blank
+
+    new_rows = pd.DataFrame({
+        COL_DATE: checked.date[ok],
+        COL_KIND: checked.kind[ok],
+        COL_CATEGORY: checked.category[ok],
+        COL_AMOUNT: checked.amount[ok].round().astype("int64"),
+        COL_MEMO: checked.memo[ok],
+    })
+    skipped = {r: int(n) for r, n in reason[~ok & ~blank].value_counts(sort=False).items()}
+
+    # 数える：消した行＝元の行のうち表からなくなった行、足した行＝使える行のうち元の行番号がない行、
+    # 直した行＝使える行のうち元の行番号があり、元の行と値が違う行
+    original_ids = set(range(len(original)))
+    kept_ids = set(ids.dropna().astype(int)) & original_ids
+    deleted = len(original_ids - kept_ids)
+    added = int((ok & ids.isna()).sum())
+    changed = 0
+    for i in new_rows.index[ids[ok].notna().to_numpy()]:
+        before = original.loc[int(ids[i])]
+        after = new_rows.loc[i]
+        if (
+            before[COL_DATE] != after[COL_DATE] or before[COL_KIND] != after[COL_KIND]
+            or before[COL_CATEGORY] != after[COL_CATEGORY] or int(before[COL_AMOUNT]) != int(after[COL_AMOUNT])
+            or before[COL_MEMO] != after[COL_MEMO]
+        ):
+            changed += 1
+
+    # その月の行を、表の使える行に置きかえる（ほかの月はそのまま）
+    others = empty_kakeibo() if df is None or df.empty else df[df[COL_DATE].dt.strftime("%Y-%m") != month]
+    merged = normalize_kakeibo(pd.concat([others, new_rows], ignore_index=True))
+    return MonthEdit(merged, changed, deleted, added, skipped)
 
 
 def merge_kakeibo(existing: pd.DataFrame | None, new: pd.DataFrame, mode: str = MERGE_APPEND) -> pd.DataFrame:
