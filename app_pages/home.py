@@ -64,7 +64,10 @@ def show_metric(container, label: str, column: str) -> None:
         label,
         f"{now[column]:,.0f}円",
         delta=delta,
-        delta_description=None if prev is None else "前月との差",
+        # 色の意味もカードに書く（支出は減ると緑、収入と収支は増えると緑）
+        delta_description=None if prev is None else (
+            "前月との差（減ると緑）" if column == KIND_EXPENSE else "前月との差（増えると緑）"
+        ),
         # 支出は増えると家計に悪いので、増えたら赤・減ったら緑にする
         delta_color="inverse" if column == KIND_EXPENSE else "normal",
         border=True,
@@ -82,7 +85,7 @@ if prev is None:
 else:
     st.caption(
         f"矢印の数字は前月（{prev_month}）との差（かっこ内は前月に対する割合）です。"
-        "収入と収支は増えると緑、支出は減ると緑で示します（家計にとって良い変化が緑、悪い変化が赤）。"
+        "家計にとって良い変化を緑、悪い変化を赤で示します。"
     )
 
 # ---- 黒字か赤字か・収入のうち使った割合 ----

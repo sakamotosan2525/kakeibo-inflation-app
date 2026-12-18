@@ -181,7 +181,7 @@ result = sv.summarize_simulation(sim, scenario)
 st.subheader(f"{years}年後の結果（試算）")
 st.caption(
     f"実質の価値＝今の物価で見たときの価値（物価上昇{scenario}：年{inflation_rate:.2%}）。"
-    "矢印の数字は元本との差（かっこ内は元本に対する割合）で、増えていれば緑、元本を下回れば赤で示します。"
+    "矢印の数字は元本との差（かっこ内は元本に対する割合）です。"
 )
 
 
@@ -202,7 +202,7 @@ def show_metric(container, label: str, value: float, diff: float | None = None) 
         label,
         f"{value:,.0f}円",
         delta=None if diff is None else format_diff(diff, result["principal"]),
-        delta_description=None if diff is None else "元本との差",
+        delta_description=None if diff is None else "元本との差（増えると緑）",  # 色の意味もカードに書く
         border=True,
         height="stretch",  # 矢印のない元本の枠も、同じ行のほかの枠と高さをそろえる
     )

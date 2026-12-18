@@ -22,8 +22,10 @@ from src.state import (
     init_state,
     sync_from_widget,
 )
+from src.ui import apply_common_style
 
 st.set_page_config(page_title="みんなの銀行", page_icon="🏦", layout="wide")
+apply_common_style()  # 金額カードが「…」で切れないようにする CSS（全画面に効く）
 init_state()
 
 
