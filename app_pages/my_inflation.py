@@ -17,6 +17,8 @@ from src.cpi import (
     scenario_rates,
     item_median_rates,
     personal_inflation_rate,
+    plot_yoy_rates,
+    plot_inflation_impact,
 )
 
 
@@ -104,11 +106,7 @@ selected = st.multiselect(
 
 # 選択した費目の前年同月比を表示する
 if selected:
-    st.line_chart(
-        chart_df[selected],
-        x_label="年月",
-        y_label="前年同月比（%）",
-    )
+    st.altair_chart(plot_yoy_rates(chart_df[selected]), width="stretch")
 else:
     st.info("表示する費目を1つ以上選択してください。")
 
@@ -281,19 +279,8 @@ else:
     else:
         st.info("物価上昇にプラスの影響を与える費目はありません。")
 
-    # 費目ごとの影響を表示する
-    chart_df = impact.rename("影響").rename_axis("費目").reset_index()
-
-    st.bar_chart(
-        chart_df,
-        x="費目",
-        y="影響",
-        horizontal=True,
-        x_label="費目",
-        y_label="物価上昇への寄与度（ポイント）",
-        sort="-影響",
-        height=500,
-    )
+    # 費目ごとの影響を表示する（影響の大きい順。押し上げる費目は赤、押し下げる費目は緑）
+    st.altair_chart(plot_inflation_impact(impact), width="stretch")
 
     st.caption(
         "費目別の支出割合と物価上昇率を掛け合わせ、"

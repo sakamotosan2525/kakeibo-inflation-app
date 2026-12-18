@@ -3,6 +3,7 @@
 移す元のノートブック：notebooks/03_horie_spending_and_cpi.ipynb
 主な関数：fetch_estat、make_cpi_table、annual_rate_table、yearly_rate_table、scenario_rates、
           item_median_rates、personal_inflation_rate など
+グラフ：plot_yoy_rates（費目別の前年同月比の折れ線）、plot_inflation_impact（費目ごとの影響の横棒）
 - e-Stat の費目別の消費者物価指数の取得（アプリケーションIDは src/settings.py の get_secret("ESTAT_APP_ID") で読み、
   引数で受け取る。取得の関数には @st.cache_data を付けてよい）
 - 物価上昇率（前年同月比、年率）と、低め・ふつう・高めの3パターン
@@ -15,16 +16,25 @@
 - 計算の関数とグラフの関数を分ける。src/ の関数の中では st. を使わない
   （例外：データを取得する関数に付ける @st.cache_data と、Aの共通部分
    src/settings.py・src/state.py・src/ui.py）
-- グラフの関数は matplotlib の Figure を返すだけにする（PNGの保存はしない）。
-  日本語の表示は matplotlib_fontja（import matplotlib_fontja）を使う
+- グラフの関数は Altair のグラフ（alt.Chart など）を返すだけにする。
+  画面では st.altair_chart(..., width="stretch") で出す。色・字の大きさ・数字の書き方は src/chart_style.py を使う
 - ファイルのパスは src/constants.py の定数（DATA_DIR、CACHE_DIR など）を使う
 - 関数には日本語のdocstring、計算式には日本語のコメントを書く
 - 他人のノートブックのコードはコピーしない（移すのはそのノートブックの担当者）
 """
 
+import altair as alt
 import pandas as pd
 import requests
 
+from src.chart_style import (
+    CATEGORY_COLORS,
+    COLOR_MINUS,
+    COLOR_PLUS,
+    COLOR_TEXT,
+    FONT_LABEL,
+    style_chart,
+)
 from src.constants import CACHE_DIR, CPI_CATEGORIES
 
 ESTAT = "https://api.e-stat.go.jp/rest/3.0/app/json"
@@ -350,3 +360,117 @@ def personal_inflation_rate(share, item_rates):
     rate = float(detail["影響（割合×上昇率）"].sum())
 
     return rate, detail
+
+# ---- グラフ（Altair。色・字の大きさ・数字の書き方は src/chart_style.py） ----
+
+def _category_color(name):
+    """費目の線の色を返す（選ぶ費目を変えても、同じ費目は同じ色になるようにする）。
+
+    総合は濃い色（COLOR_TEXT）、10大費目は CATEGORY_COLORS を CPI_CATEGORY_CODES の順に使う。
+    """
+    if name == "総合":
+        return COLOR_TEXT
+    names = list(CPI_CATEGORY_CODES)
+    if name in names:
+        return CATEGORY_COLORS[names.index(name) % len(CATEGORY_COLORS)]
+    return CATEGORY_COLORS[-1]
+
+
+def plot_yoy_rates(rate_table):
+    """費目別の前年同月比（%）の折れ線グラフを返す（Altair）。
+
+    - 費目ごとに色を分ける（総合は濃い色、10大費目は CATEGORY_COLORS）
+    - 0%の横線を薄く引く（0%より上なら物価が上がっている）
+    - マウスを乗せると、いちばん近い点に丸が出て、年月・費目・前年同月比が出る
+
+    Args:
+        rate_table: 年月（日付型）を行、費目を列、値を前年同月比（%）とする表
+            （annual_rate_table の結果を pivot したもの）
+    Returns:
+        Altair のグラフ（style_chart を付けたもの）
+    """
+    # 横長の表（年月 × 費目）を、Altair で使う縦長の表（年月・費目・前年同月比）にする
+    data = (
+        rate_table.rename_axis(index="年月", columns="費目")
+        .stack()
+        .rename("前年同月比")
+        .reset_index()
+        .dropna(subset=["前年同月比"])
+    )
+    data["年月"] = pd.to_datetime(data["年月"])
+    categories = [str(c) for c in rate_table.columns]
+
+    x = alt.X("年月:T", title="年月", axis=alt.Axis(format="%Y年", tickCount="year", labelOverlap=True))
+    y = alt.Y("前年同月比:Q", title="前年同月比（%）")
+    color = alt.Color(
+        "費目:N",
+        sort=categories,
+        scale=alt.Scale(domain=categories, range=[_category_color(c) for c in categories]),
+        legend=alt.Legend(title=None, orient="bottom", columns=4),
+    )
+
+    # マウスに一番近い点を選ぶ（点は普段は見えず、選んだ点だけ丸を出す）
+    hover = alt.selection_point(fields=["年月", "費目"], nearest=True, on="pointerover",
+                                empty=False, clear="pointerout")
+    base = alt.Chart(data).encode(x=x, y=y, color=color)
+    lines = base.mark_line(strokeWidth=2)
+    points = base.mark_point(filled=True, size=90).encode(
+        opacity=alt.condition(hover, alt.value(1), alt.value(0)),
+        tooltip=[
+            alt.Tooltip("年月:T", title="年月", format="%Y年%m月"),
+            alt.Tooltip("費目:N"),
+            alt.Tooltip("前年同月比:Q", title="前年同月比（%）", format=".1f"),
+        ],
+    ).add_params(hover)
+    # 0%の横線（薄く）
+    zero = alt.Chart(pd.DataFrame({"y": [0]})).mark_rule(color=COLOR_TEXT, opacity=0.3).encode(y="y:Q")
+
+    chart = alt.layer(zero, lines, points).properties(
+        # 高さは題名・軸・下の凡例も含めた全体（画面で width="stretch" にすると、全体がこの高さに収まる）
+        height=450, title="費目別の物価上昇率（前年同月比）",
+    )
+    return style_chart(chart)
+
+
+def plot_inflation_impact(impact):
+    """費目ごとの、自分の物価上昇率への影響の横棒グラフを返す（Altair）。
+
+    - 影響の大きい順に上から並べる
+    - 物価を押し上げる（プラスの）費目は赤（COLOR_MINUS）、押し下げる（0以下の）費目は緑（COLOR_PLUS）
+    - 棒の先に値（ポイント、小数2けた）を書く
+
+    Args:
+        impact: 費目を索引、影響（パーセントポイント。支出割合 × 上昇率 × 100）を値とする Series
+    Returns:
+        Altair のグラフ（style_chart を付けたもの）
+    """
+    data = impact.astype(float).rename("影響").rename_axis("費目").reset_index()
+    data["費目"] = data["費目"].astype(str)
+    data = data.sort_values("影響", ascending=False)
+    order = data["費目"].tolist()
+    # 棒の先の文字：プラスは「+0.40」のように符号を付ける
+    data["表示"] = data["影響"].map(lambda v: f"{v:+.2f}")
+
+    y = alt.Y("費目:N", title=None, sort=order, axis=alt.Axis(labelLimit=0))
+    x = alt.X("影響:Q", title="自分の物価上昇率への影響（ポイント）", scale=alt.Scale(nice=True))
+    base = alt.Chart(data).encode(y=y, x=x)
+
+    bars = base.mark_bar().encode(
+        color=alt.condition(alt.datum["影響"] > 0, alt.value(COLOR_MINUS), alt.value(COLOR_PLUS)),
+        tooltip=[
+            alt.Tooltip("費目:N"),
+            alt.Tooltip("影響:Q", title="影響（ポイント）", format="+.2f"),
+        ],
+    )
+    # 棒の先の値：プラスの棒は右に、0以下の棒は左に書く
+    text_style = dict(fontSize=FONT_LABEL, fontWeight="bold", color=COLOR_TEXT)
+    label_plus = base.mark_text(align="left", dx=4, **text_style).encode(text="表示:N").transform_filter(
+        alt.datum["影響"] > 0)
+    label_minus = base.mark_text(align="right", dx=-4, **text_style).encode(text="表示:N").transform_filter(
+        alt.datum["影響"] <= 0)
+    zero = alt.Chart(pd.DataFrame({"x": [0]})).mark_rule(color=COLOR_TEXT, opacity=0.5).encode(x="x:Q")
+
+    chart = alt.layer(bars, label_plus, label_minus, zero).properties(
+        height=max(200, 45 * len(data)), title="費目ごとの、自分の物価上昇率への影響",
+    )
+    return style_chart(chart)

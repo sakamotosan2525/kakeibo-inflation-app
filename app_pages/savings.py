@@ -144,33 +144,34 @@ with right:
             **bind_widget(KEY_SAV_MANUAL_PCT, WIDGET_SAV_MANUAL_PCT),
         )
 
-    # 物価上昇率の3パターン（e-Stat の消費者物価指数から計算。取れなければ予備の値）
-    inflation = sv.load_inflation_patterns()
-    patterns = inflation["patterns"]
-    st.segmented_control(
-        "物価上昇率のパターン",
-        list(patterns),
-        required=True,
-        format_func=lambda name: f"{name}（年{patterns[name]:.2%}）",
-        **bind_widget(KEY_SAV_INFLATION, WIDGET_SAV_INFLATION, options=list(patterns)),
+# 物価上昇率の3パターン（e-Stat の消費者物価指数から計算。取れなければ予備の値）
+# 右の列に入れると「高め」がはみ出して切れるので、左右の列の下に横幅いっぱいで置く
+inflation = sv.load_inflation_patterns()
+patterns = inflation["patterns"]
+st.segmented_control(
+    "物価上昇率のパターン",
+    list(patterns),
+    required=True,
+    format_func=lambda name: f"{name}（年{patterns[name]:.2%}）",
+    **bind_widget(KEY_SAV_INFLATION, WIDGET_SAV_INFLATION, options=list(patterns)),
+)
+if inflation["status"] == sv.INFLATION_FETCHED:
+    first, last = inflation["years"]
+    st.caption(
+        f"消費者物価指数（総合）の{first}〜{last}年の年ごとの上昇率から、"
+        "低め＝25%分位点、ふつう＝中央値、高め＝75%分位点としています。"
     )
-    if inflation["status"] == sv.INFLATION_FETCHED:
-        first, last = inflation["years"]
-        st.caption(
-            f"消費者物価指数（総合）の{first}〜{last}年の年ごとの上昇率から、"
-            "低め＝25%分位点、ふつう＝中央値、高め＝75%分位点としています。"
-        )
-    else:
-        reason = (
-            "e-Stat のアプリケーションIDが設定されていない"
-            if inflation["status"] == sv.INFLATION_NO_KEY
-            else "e-Stat から物価のデータを取得できなかった"
-        )
-        st.warning(f"{reason}ため、2026年11月に計算しておいた物価上昇率（2016〜2025年）を使っています。")
-        if st.button("物価のデータをもう一度取得する", key="sav_retry_inflation", icon=":material/refresh:"):
-            # load_inflation_patterns は予備の値を使った結果も1日覚えてしまうので、消してから取り直す
-            sv.load_inflation_patterns.clear()
-            st.rerun()
+else:
+    reason = (
+        "e-Stat のアプリケーションIDが設定されていない"
+        if inflation["status"] == sv.INFLATION_NO_KEY
+        else "e-Stat から物価のデータを取得できなかった"
+    )
+    st.warning(f"{reason}ため、2026年11月に計算しておいた物価上昇率（2016〜2025年）を使っています。")
+    if st.button("物価のデータをもう一度取得する", key="sav_retry_inflation", icon=":material/refresh:"):
+        # load_inflation_patterns は予備の値を使った結果も1日覚えてしまうので、消してから取り直す
+        sv.load_inflation_patterns.clear()
+        st.rerun()
 
 # ---- 試算 ----
 cond = get_savings_conditions()

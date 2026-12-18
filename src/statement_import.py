@@ -12,8 +12,8 @@
 - 計算の関数とグラフの関数を分ける。src/ の関数の中では st. を使わない
   （例外：データを取得する関数に付ける @st.cache_data と、Aの共通部分
    src/settings.py・src/state.py・src/ui.py）
-- グラフの関数は matplotlib の Figure を返すだけにする（PNGの保存はしない）。
-  日本語の表示は matplotlib_fontja（import matplotlib_fontja）を使う
+- グラフの関数は Altair のグラフ（alt.Chart など）を返すだけにする。
+  画面では st.altair_chart(..., width="stretch") で出す。色・字の大きさ・数字の書き方は src/chart_style.py を使う
 - ファイルのパスは src/constants.py の定数（DATA_DIR、CACHE_DIR など）を使う
 - 関数には日本語のdocstring、計算式には日本語のコメントを書く
 - 他人のノートブックのコードはコピーしない（移すのはそのノートブックの担当者）
