@@ -143,7 +143,10 @@ with tab_mom:
     else:
         mom_cols = ["費目", "当月金額", "前月金額", "前月差_円", "前月比_表示"]
         # 表の見出しは「_円」「_表示」などの中の名前を出さず、読みやすい名前にする
-        mom_df = comp_df[mom_cols].rename(columns={"前月差_円": "前月との差", "前月比_表示": "前月比"})
+        # 前月との差の大きい順（絶対値。比べるデータがない行は最後）
+        mom_df = comp_df[mom_cols].sort_values(
+            "前月差_円", key=lambda s: s.abs(), ascending=False, na_position="last"
+        ).rename(columns={"前月差_円": "前月との差", "前月比_表示": "前月比"})
         st.dataframe(
             mom_df.style.format({
                 "当月金額": _fmt_yen,
@@ -159,7 +162,11 @@ with tab_yoy:
         st.info("前年同月のデータがないため、前年同月比を表示できません。")
     else:
         yoy_cols = ["費目", "当月金額", "前年同月金額", "前年同月差_円", "前年同月比_表示"]
-        yoy_df = comp_df[yoy_cols].rename(
+        # 前年同月との差の大きい順（絶対値。比べるデータがない行は最後）
+        yoy_sorted = comp_df[yoy_cols].sort_values(
+            "前年同月差_円", key=lambda s: s.abs(), ascending=False, na_position="last"
+        )
+        yoy_df = yoy_sorted.rename(
             columns={"前年同月差_円": "前年同月との差", "前年同月比_表示": "前年同月比"}
         )
         st.dataframe(
@@ -171,6 +178,28 @@ with tab_yoy:
             width="stretch",
             hide_index=True,
         )
+
+        # 費目ごとの前年同月との差の横棒（表と同じ順。増えたら赤、減ったら緑）
+        bar_df = yoy_sorted[["費目", "前年同月差_円"]].dropna().rename(columns={"前年同月差_円": "差"})
+        if not bar_df.empty:
+            bar_df["表示"] = bar_df["差"].map(lambda v: f"{v:+,.0f}円")
+            order = bar_df["費目"].tolist()
+            base = alt.Chart(bar_df).encode(
+                y=alt.Y("費目:N", title=None, sort=order, axis=alt.Axis(labelLimit=0)),
+                x=alt.X("差:Q", title=yen_title("前年同月との差"), axis=alt.Axis(format=FORMAT_YEN)),
+            )
+            bars = base.mark_bar().encode(
+                color=alt.condition(alt.datum["差"] > 0, alt.value(COLOR_MINUS), alt.value(COLOR_PLUS)),
+                tooltip=[alt.Tooltip("費目:N"), alt.Tooltip("差:Q", title="前年同月との差（円）", format="+,.0f")],
+            )
+            # 棒の先の金額：増えた棒は右に、減った棒（0を含む）は左に書く
+            label_up = base.mark_text(align="left", dx=4).encode(text="表示:N").transform_filter(alt.datum["差"] > 0)
+            label_down = base.mark_text(align="right", dx=-4).encode(text="表示:N").transform_filter(alt.datum["差"] <= 0)
+            zero = alt.Chart(pd.DataFrame({"x": [0]})).mark_rule().encode(x="x:Q")   # 0の位置の縦線
+            chart = alt.layer(bars, label_up, label_down, zero).properties(
+                height=max(200, 40 * len(bar_df)), title="前年同月と比べた費目別の増減",
+            )
+            st.altair_chart(style_chart(chart), width="stretch")
 
 st.caption(
     "※ 表内の表示について\n"
