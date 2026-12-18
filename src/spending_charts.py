@@ -13,17 +13,17 @@
 - 計算の関数とグラフの関数を分ける。src/ の関数の中では st. を使わない
   （例外：データを取得する関数に付ける @st.cache_data と、Aの共通部分
    src/settings.py・src/state.py・src/ui.py）
-- グラフの関数は matplotlib の Figure を返すだけにする（PNGの保存はしない）。
-  日本語の表示は matplotlib_fontja（import matplotlib_fontja）を使う
+- グラフの関数は Altair のグラフ（alt.Chart など）を返すだけにする。
+  画面では st.altair_chart(..., width="stretch") で出す。色・字の大きさ・数字の書き方は src/chart_style.py を使う
 - ファイルのパスは src/constants.py の定数（DATA_DIR、CACHE_DIR など）を使う
 - 関数には日本語のdocstring、計算式には日本語のコメントを書く
 - 他人のノートブックのコードはコピーしない（移すのはそのノートブックの担当者）
 """
 
-import matplotlib.pyplot as plt
-import matplotlib_fontja
+import altair as alt
 import pandas as pd
 
+from src.chart_style import CATEGORY_COLORS, FONT_LABEL, FORMAT_PCT, FORMAT_YEN, style_chart
 from src.constants import KIND_EXPENSE, KIND_INCOME
 
 
@@ -54,38 +54,65 @@ from src.constants import KIND_EXPENSE, KIND_INCOME
 #     return figure
 
 
-def plot_category_pie(category_summary: pd.DataFrame) -> plt.Figure:
-    """費目別の支出割合を円グラフにする。"""
+def _message_chart(message: str) -> alt.Chart:
+    """グラフの代わりに、文だけを真ん中に出すグラフを返す（データがないとき用）。"""
+    return (
+        alt.Chart(pd.DataFrame({"文": [message]}))
+        .mark_text(fontSize=FONT_LABEL)
+        .encode(text="文:N")
+        .properties(height=120)
+    )
+
+
+def plot_category_pie(category_summary: pd.DataFrame) -> alt.Chart:
+    """費目別の支出割合をドーナツ型のグラフにする（Altair）。
+
+    扇の上には字を書かない（小さい扇で字が重なって読めなくなるため）。費目と割合は凡例に
+    「食料 32.1%」の形で、金額の大きい順に出す。マウスを乗せると費目・金額・割合が出る。
+    支出がないときは「表示できる支出がありません」と書いたグラフを返す。
+
+    Args:
+        category_summary: src/spending.py の category_share の結果（行が費目、「支出の合計」列がある）
+
+    Returns:
+        Altair のグラフ（style_chart を付けたもの）
+    """
     if "支出の合計" not in category_summary.columns:
         raise ValueError("費目別集計に「支出の合計」列がありません")
 
-    figure, axis = plt.subplots(figsize=(5, 5))
-    if category_summary.empty:
-        axis.text(0.5, 0.5, "表示できる支出がありません", ha="center", va="center")
-        axis.set_axis_off()
-        return figure
-
     amounts = category_summary["支出の合計"].fillna(0)
-    amounts = amounts.loc[amounts > 0]
+    amounts = amounts.loc[amounts > 0].sort_values(ascending=False)  # 金額の大きい順
     if amounts.empty:
-        axis.text(0.5, 0.5, "表示できる支出がありません", ha="center", va="center")
-        axis.set_axis_off()
-        return figure
+        return style_chart(_message_chart("表示できる支出がありません"))
 
-    # 割合が小さい扇形（3%未満）は費目名と％が重なって読めないので表示しない（数字は下の表で見られる）
-    min_label_pct = 3.0
-    shares = amounts / amounts.sum() * 100  # 各費目の割合（%）＝ 費目の支出 ÷ 支出の合計 × 100
-    labels = [name if pct >= min_label_pct else "" for name, pct in shares.items()]
+    data = pd.DataFrame({"費目": amounts.index.astype(str), "金額": amounts.to_numpy()})
+    # 割合 = 費目の支出 ÷ 支出の合計
+    data["割合"] = data["金額"] / data["金額"].sum()
+    # 凡例に出す名前（例：「食料 32.1%」）
+    data["凡例"] = [f"{name} {share:.1%}" for name, share in zip(data["費目"], data["割合"])]
+    data["順番"] = range(len(data))  # 扇を金額の大きい順に、12時の位置から時計回りに並べる
 
-    axis.pie(
-        amounts,
-        labels=labels,
-        autopct=lambda value: f"{value:.1f}%" if value >= min_label_pct else "",
-        textprops={"fontsize": 9},
-        startangle=90,
-        counterclock=False,
+    legend_order = list(data["凡例"])
+    chart = (
+        alt.Chart(data)
+        .mark_arc(innerRadius=70, outerRadius=140, stroke="white", strokeWidth=1)
+        .encode(
+            theta=alt.Theta("金額:Q", stack=True),
+            order=alt.Order("順番:Q"),
+            color=alt.Color(
+                "凡例:N",
+                sort=legend_order,
+                # 10色より多い費目があるときは、色を最初から繰り返す
+                scale=alt.Scale(domain=legend_order,
+                                range=[CATEGORY_COLORS[i % len(CATEGORY_COLORS)] for i in range(len(data))]),
+                legend=alt.Legend(title="費目（割合）"),
+            ),
+            tooltip=[
+                alt.Tooltip("費目:N"),
+                alt.Tooltip("金額:Q", title="金額（円）", format=FORMAT_YEN),
+                alt.Tooltip("割合:Q", format=FORMAT_PCT),
+            ],
+        )
+        .properties(height=320)
     )
-    axis.set_title("費目別の支出割合")
-    axis.axis("equal")
-    figure.tight_layout()
-    return figure
+    return style_chart(chart)

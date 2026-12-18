@@ -14,8 +14,8 @@
 - 計算の関数とグラフの関数を分ける。src/ の関数の中では st. を使わない
   （例外：データを取得する関数に付ける @st.cache_data と、Aの共通部分
    src/settings.py・src/state.py・src/ui.py）
-- グラフの関数は matplotlib の Figure を返すだけにする（PNGの保存はしない）。
-  日本語の表示は matplotlib_fontja（import matplotlib_fontja）を使う
+- グラフの関数は Altair のグラフ（alt.Chart など）を返すだけにする。
+  画面では st.altair_chart(..., width="stretch") で出す。色・字の大きさ・数字の書き方は src/chart_style.py を使う
 - ファイルのパスは src/constants.py の定数（DATA_DIR、CACHE_DIR など）を使う
 - 関数には日本語のdocstring、計算式には日本語のコメントを書く
 - 他人のノートブックのコードはコピーしない（移すのはそのノートブックの担当者）
@@ -23,10 +23,10 @@
 
 from collections.abc import Iterable, Mapping
 
-import matplotlib.pyplot as plt
-import matplotlib_fontja
+import altair as alt
 import pandas as pd
 
+from src.chart_style import COLOR_MAIN, FONT_LABEL, FORMAT_YEN, style_chart, yen_title
 from src.constants import (
     COL_AMOUNT,
     COL_CATEGORY,
@@ -101,28 +101,35 @@ def calculate_living_costs(
     return result
 
 
-def plot_living_costs(costs: pd.DataFrame) -> plt.Figure:
-    """生活費の合計を時点ごとに比較する棒グラフを返す。"""
+def plot_living_costs(costs: pd.DataFrame) -> alt.LayerChart:
+    """今・5年後・10年後の月の生活費の合計を比べる棒グラフを返す（Altair）。
+
+    棒は1色（COLOR_MAIN）。棒の上に「◯◯円」を出す。マウスを乗せると時点と金額が出る。
+
+    Args:
+        costs: calculate_living_costs の結果（行が時点、列が費目）
+
+    Returns:
+        Altair のグラフ（棒と数字を重ねて、style_chart を付けたもの）
+    """
+    # 時点ごとの合計 = 費目の生活費の合計
     totals = costs.sum(axis=1)
-    fig, ax = plt.subplots(figsize=(7, 5))
-    colors = ["#4C72B0", "#55A868", "#C44E52"]
-    bars = ax.bar(
-        totals.index,
-        totals.values,
-        color=[colors[index % len(colors)] for index in range(len(totals))],
+    data = pd.DataFrame({"時点": totals.index.astype(str), "金額": totals.to_numpy()})
+    data["表示"] = [f"{value:,.0f}円" for value in data["金額"]]
+
+    # 縦軸は0から。棒の上の数字が上にはみ出さないように、いちばん高い棒の1.15倍まで取る
+    y_max = max(float(data["金額"].max()) * 1.15, 1.0)
+    base = alt.Chart(data).encode(
+        x=alt.X("時点:N", title="時点", sort=list(data["時点"]), axis=alt.Axis(labelAngle=0)),
+        y=alt.Y(
+            "金額:Q",
+            title=yen_title("月間生活費"),
+            scale=alt.Scale(domain=[0, y_max]),
+            axis=alt.Axis(format=FORMAT_YEN),
+        ),
+        tooltip=[alt.Tooltip("時点:N"), alt.Tooltip("金額:Q", title="月間生活費（円）", format=FORMAT_YEN)],
     )
-    ax.set_ylabel("月間生活費（円）")
-    ax.set_title("今・5年後・10年後の月間生活費")
-    ax.grid(axis="y", linestyle="--", alpha=0.7)
-    ax.set_ylim(0, max(totals.max() * 1.25, 1))
-    for bar, value in zip(bars, totals):
-        ax.annotate(
-            f"{value:,.0f}円",
-            xy=(bar.get_x() + bar.get_width() / 2, value),
-            xytext=(0, 5),
-            textcoords="offset points",
-            ha="center",
-            va="bottom",
-        )
-    fig.tight_layout()
-    return fig
+    bars = base.mark_bar(color=COLOR_MAIN, size=60)
+    labels = base.mark_text(dy=-10, fontSize=FONT_LABEL).encode(text="表示:N")
+    # 重ねたあとの一番外に style_chart を付ける
+    return style_chart((bars + labels).properties(height=360))
