@@ -1,7 +1,7 @@
 """貯金・投資の試算（担当：メンバーA）。
 
-- 積立額・期間・預金金利・投資の年率・物価上昇率のパターンを入力欄やスライダーで変える
-- 元本・貯金・投資の金額と実質の価値（st.metric）、推移の折れ線グラフを表示する
+- 積立額・期間・預金金利・投資の年率・物価上昇率のパターンを入力欄で変える（どれもキーボードで数字を打てる）
+- 元本・貯金・投資の金額と実質の価値（st.metric）、推移の折れ線グラフ（Altair。src/chart_style.py の決まり）を表示する
 - 折りたたみ：投資の年率の内訳、過去の実際の値動きで積み立てた場合（設計書にない追加の機能）
 - 注意書き・試算の前提・出典を常に表示する
 - 家計簿がなくても使える画面なので require_kakeibo() は呼ばない
@@ -9,7 +9,6 @@
 使う関数：src/savings.py（A。物価上昇率の計算は B の src/cpi.py）、src/state.py（入力の保存）
 """
 
-import matplotlib.pyplot as plt
 import pandas as pd
 import streamlit as st
 
@@ -98,10 +97,13 @@ with left:
         step=sv.MONTHLY_STEP,
         **bind_widget(KEY_SAV_MONTHLY, WIDGET_SAV_MONTHLY),
     )
-    st.slider(
+    # スライダーではなく数字の入力欄にする（キーボードで直接打てるように。＋−のボタンでも1年ずつ変えられる）
+    st.number_input(
         "期間（年）",
         min_value=sv.YEARS_MIN,
         max_value=sv.YEARS_MAX,
+        step=1,
+        format="%d",
         **bind_widget(KEY_SAV_YEARS, WIDGET_SAV_YEARS),
     )
     st.number_input(
@@ -235,9 +237,10 @@ show_real_value_badge(r2, result["saving_real_diff"])
 show_metric(r3, "投資の実質の価値", result["invest_real"], result["invest_real_diff"])
 show_real_value_badge(r3, result["invest_real_diff"])
 
-fig = sv.plot_simulation(sim, scenario, inflation_rate, years, monthly_amount, deposit_rate, invest_rate)
-st.pyplot(fig)
-plt.close(fig)  # 表示したら閉じる（開いたままだとメモリがたまる）
+st.altair_chart(
+    sv.plot_simulation(sim, scenario, inflation_rate, years, monthly_amount, deposit_rate, invest_rate),
+    width="stretch",
+)
 
 # ---- 折りたたみ ----
 with st.expander("投資の年率の内訳"):
@@ -267,9 +270,9 @@ with st.expander("過去の実際の値動きで積み立てた場合"):
         st.info("毎月の積立額を1円以上にすると表示します。")
     else:
         bt = sv.backtest_dca(monthly["total_jpy"], monthly_amount)
-        fig_bt = sv.plot_backtest(bt, fund, monthly_amount)
-        st.pyplot(fig_bt)
-        plt.close(fig_bt)
+        charts = sv.plot_backtest(bt, fund, monthly_amount)   # 上下2段を縦に並べて出す
+        st.altair_chart(charts.top, width="stretch")
+        st.altair_chart(charts.bottom, width="stretch")
         bs = sv.summarize_backtest(bt)
         lines = [
             f"- 積立の期間：{bs['start']:%Y年%m月}〜{bs['end']:%Y年%m月}（{bs['months']}か月）",

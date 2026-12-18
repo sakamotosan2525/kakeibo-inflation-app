@@ -13,6 +13,7 @@
 import os
 import time
 
+import altair as alt
 import numpy as np
 import pandas as pd
 import pytest
@@ -152,6 +153,38 @@ def test_build_and_summarize_simulation():
     # 元本の実質の価値（金利0%で置いておいた場合）は、金利0%の貯金の実質の価値と同じ
     assert s["principal_real"] == pytest.approx(s["saving_real"])
     assert s["principal_real_diff"] == pytest.approx(s["principal_real"] - s["principal"])
+
+
+def test_plot_simulation_returns_chart():
+    """推移のグラフは Altair のグラフ。5本の線（元本・貯金・投資の金額と実質の価値）の色と線の種類が決まりどおり。"""
+    sim = sv.build_simulation(10_000, 0.005, 0.05, 10, {"ふつう": 0.02})
+    chart = sv.plot_simulation(sim, "ふつう", 0.02, 10, 10_000, 0.005, 0.05)
+    assert isinstance(chart, alt.LayerChart)
+    lines, hover = chart.to_dict()["layer"]
+    color = lines["encoding"]["color"]["scale"]
+    dash = lines["encoding"]["strokeDash"]["scale"]
+    assert color["domain"][-1] == "元本（積立額の累計）"
+    assert color["range"] == [sv.COLOR_SAVING, sv.COLOR_INVEST, sv.COLOR_SAVING, sv.COLOR_INVEST, sv.COLOR_PRINCIPAL]
+    assert dash["range"] == [sv.DASH_SOLID, sv.DASH_SOLID, sv.DASH_REAL, sv.DASH_REAL, sv.DASH_PRINCIPAL]
+    assert lines["encoding"]["x"]["title"] == "経過年数（年）"
+    assert lines["encoding"]["y"]["title"] == "金額（円）"
+    # マウスを乗せると、年と5本の金額が出る
+    assert len(hover["encoding"]["tooltip"]) == 6
+
+
+def test_plot_backtest_returns_two_rows():
+    """過去の値動きのグラフは上下2段（横軸の範囲は同じ）で、元本割れの時期を赤くぬる長方形がある。"""
+    idx = pd.date_range("2020-01-31", periods=24, freq="ME")
+    prices = pd.Series([100] * 6 + [60] * 6 + [150] * 12, index=idx, dtype=float)
+    bt = sv.backtest_dca(prices, 10_000)
+    chart = sv.plot_backtest(bt, "テスト", 10_000)
+    assert isinstance(chart.top, alt.LayerChart) and isinstance(chart.bottom, alt.LayerChart)
+    top, bottom = chart.top.to_dict(), chart.bottom.to_dict()
+    # 上下で横軸（月）の範囲がそろっている
+    assert top["layer"][1]["encoding"]["x"]["scale"] == bottom["layer"][2]["encoding"]["x"]["scale"]
+    assert top["layer"][0]["mark"]["type"] == "rect"        # 元本割れの時期
+    assert bottom["layer"][1]["mark"]["type"] == "area"      # 損益率のマイナスの部分
+    assert bottom["layer"][2]["encoding"]["y"]["field"] == "損益率"
 
 
 def test_invest_rate_options_and_resolve():
@@ -395,7 +428,7 @@ def test_inputs_kept_after_page_switch(tmp_path, monkeypatch, clear_cache):
     monkeypatch.setattr(sv, "_fetch_from_yahoo", fake_fetch)
     at = open_savings_page()
     at.number_input(key=WIDGET_SAV_MONTHLY).set_value(30_000).run()
-    at.slider(key=WIDGET_SAV_YEARS).set_value(10).run()
+    at.number_input(key=WIDGET_SAV_YEARS).set_value(10).run()
     at.segmented_control(key=WIDGET_SAV_INFLATION).set_value("高め").run()
     at.switch_page("app_pages/guide.py").run()
     at.switch_page(SAVINGS_PAGE).run()
@@ -404,7 +437,7 @@ def test_inputs_kept_after_page_switch(tmp_path, monkeypatch, clear_cache):
     assert at.session_state[KEY_SAV_YEARS] == 10
     assert at.session_state[KEY_SAV_INFLATION] == "高め"
     assert at.number_input(key=WIDGET_SAV_MONTHLY).value == 30_000
-    assert at.slider(key=WIDGET_SAV_YEARS).value == 10
+    assert at.number_input(key=WIDGET_SAV_YEARS).value == 10
     assert at.metric[0].value == "3,600,000円"   # 3万円 × 12か月 × 10年
 
 
@@ -413,7 +446,7 @@ def test_manual_rate_input_appears_when_selected(tmp_path, monkeypatch, clear_ca
     monkeypatch.setattr(sv, "CACHE_DIR", tmp_path)
     monkeypatch.setattr(sv, "_fetch_from_yahoo", fake_fetch)
     at = open_savings_page()
-    assert len(at.number_input) == 2   # 積立額と預金金利だけ
+    assert len(at.number_input) == 3   # 積立額・期間・預金金利だけ
     at.radio[0].set_value(sv.RATE_MANUAL).run()
     assert not at.exception
     assert at.number_input(key=WIDGET_SAV_MANUAL_PCT).value == sv.DEFAULT_MANUAL_RATE_PCT
