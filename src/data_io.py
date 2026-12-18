@@ -345,6 +345,28 @@ def editor_table(fixed: pd.DataFrame | None, kind: str, month: str | None = None
     })
 
 
+def append_rows(table: pd.DataFrame, rows: pd.DataFrame) -> pd.DataFrame:
+    """入力の表の最後に行を足して返す（入力欄の「この行を足す」で使う）。
+
+    何も入れていない行（金額・費目・メモが空。最初から出している、日付だけの行など）は先に除く。
+
+    Args:
+        table: 今の表（st.data_editor の中身）
+        rows: 足す行（table と同じ列）
+    Returns:
+        行を足した表（金額は空を入れられる整数の型 Int64）
+    """
+    amount = _to_number(table[COL_AMOUNT])
+    blank = amount.isna() & (_text(table[COL_CATEGORY]) == "")
+    if COL_MEMO in table.columns:
+        blank &= _text(table[COL_MEMO]) == ""
+    out = pd.concat([table[~blank], rows], ignore_index=True)
+    out[COL_AMOUNT] = pd.array(_to_number(out[COL_AMOUNT]).round().to_numpy(), dtype="Int64")
+    if COL_DATE in out.columns:
+        out[COL_DATE] = pd.to_datetime(out[COL_DATE])
+    return out
+
+
 def rows_from_editor(
     income: pd.DataFrame, expense: pd.DataFrame, month: str
 ) -> tuple[pd.DataFrame, dict[str, int]]:

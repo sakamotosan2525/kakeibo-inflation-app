@@ -526,3 +526,67 @@ def test_edit_existing_without_change():
     assert not at.exception
     assert any("変更はありません" in i.value for i in at.info)
     assert at.session_state[KEY_UNSAVED] is False
+
+
+def test_append_rows_drops_blank_rows():
+    """表に行を足すとき、何も入れていない行（日付だけの最初の行など）は除く。"""
+    table = d.editor_table(None, "支出", "2026-10")            # 日付だけの空の行
+    row = pd.DataFrame({COL_DATE: [pd.Timestamp("2026-10-05")], COL_CATEGORY: ["食料"],
+                        COL_AMOUNT: [800], COL_MEMO: [""]})
+    out = d.append_rows(table, row)
+    assert out[COL_AMOUNT].tolist() == [800]
+    out2 = d.append_rows(out, row.assign(**{COL_AMOUNT: 300}))
+    assert out2[COL_AMOUNT].tolist() == [800, 300]
+
+
+def test_entry_fields_add_rows_and_save():
+    """入力欄（クリックで入れられる欄）で1行ずつ足すと表の下書きに入り、「この月の分を保存」で保存できる。"""
+    month = last_month()
+    at = open_input_page(DATA_USER)
+
+    # 費目を選ばずに足そうとすると注意を出す
+    at.number_input(key="entry_amount_0").set_value(1200).run()
+    at.button(key="input_add_row").click().run()
+    assert not at.exception
+    assert any("費目を選んでください" in w.value for w in at.warning)
+
+    # 支出：食料 1,200円
+    at.selectbox(key="entry_category_支出_0").select("食料").run()
+    at.button(key="input_add_row").click().run()
+    assert not at.exception
+    assert [1200] in editor_amounts(at)
+    assert any("まだ保存していない入力があります" in w.value for w in at.warning)
+    # 足したあとは費目・金額・メモの欄が空に戻る（番号が変わる）
+    assert at.number_input(key="entry_amount_1").value is None
+
+    # 収入：アルバイト 50,000円（10日）
+    at.radio(key="entry_kind").set_value("収入").run()
+    at.date_input(key=f"entry_date_{month}").set_value(pd.Timestamp(f"{month}-10").date()).run()
+    at.selectbox(key="entry_category_収入_1").select("アルバイト").run()
+    at.number_input(key="entry_amount_1").set_value(50000).run()
+    at.text_input(key="entry_memo_1").input("バイト代").run()
+    at.button(key="input_add_row").click().run()
+    assert not at.exception
+    assert [50000] in editor_amounts(at) and [1200] in editor_amounts(at)
+
+    at.button(key="input_save_month").click().run()
+    assert not at.exception
+    saved = at.session_state[KEY_USER_KAKEIBO]
+    assert sorted(saved[COL_AMOUNT].tolist()) == [1200, 50000]
+    income = saved[saved[COL_KIND] == "収入"].iloc[0]
+    assert income[COL_DATE] == pd.Timestamp(f"{month}-10")
+    assert income[COL_MEMO] == "バイト代"
+
+
+def test_fixed_entry_fields_add_row():
+    """固定費のタブでも、入力欄で1行足して「固定費を保存」で保存できる。"""
+    at = open_input_page(DATA_USER)
+    at.selectbox(key="entry_fixed_category_支出_0").select("住居").run()
+    at.number_input(key="entry_fixed_amount_0").set_value(48000).run()
+    at.button(key="input_add_fixed_row").click().run()
+    assert not at.exception
+    at.button(key="input_save_fixed").click().run()
+    assert not at.exception
+    fixed = at.session_state[KEY_FIXED_COSTS]
+    assert fixed[COL_CATEGORY].tolist() == ["住居"]
+    assert fixed[COL_AMOUNT].tolist() == [48000]

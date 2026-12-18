@@ -56,6 +56,10 @@ KEY_MESSAGE = "page_message"                 # st.rerun() のあとに出すお�
 KEY_DRAFTS = "input_drafts"
 # 入力の表に渡した元の表（{下書きの名前: (表の key, DataFrame)} か None）。下書きから表を作り直すときに使う
 KEY_DRAFT_BASES = "input_draft_bases"
+# 下書きの番号（{下書きの名前: 番号} か None）。入力欄で行を足して下書きを書きかえたら、番号を増やして表を作り直す
+KEY_DRAFT_VERSIONS = "input_draft_versions"
+# 入力欄（1行ずつ入力）の番号。行を足したら1つ増やし、費目・金額・メモの欄を空に戻す
+KEY_ENTRY_COUNT = "input_entry_count"
 
 # 下書きの種類（draft_name の part）
 DRAFT_INCOME = "収入"
@@ -76,6 +80,8 @@ _DEFAULTS = {
     KEY_MESSAGE: None,
     KEY_DRAFTS: None,
     KEY_DRAFT_BASES: None,
+    KEY_DRAFT_VERSIONS: None,
+    KEY_ENTRY_COUNT: 0,
     KEY_SAV_MONTHLY: savings.DEFAULT_MONTHLY,
     KEY_SAV_YEARS: savings.DEFAULT_YEARS,
     KEY_SAV_DEPOSIT_PCT: savings.DEFAULT_DEPOSIT_RATE_PCT,
@@ -319,6 +325,29 @@ def save_draft(name: str, editor_key: str, edited: pd.DataFrame) -> None:
     drafts = _dict(KEY_DRAFTS)
     if changed or name in drafts:
         drafts[name] = edited.copy()
+
+
+def draft_version(name: str) -> int:
+    """下書きの番号を返す（入力の表の key に付ける。set_draft で下書きを書きかえると増える）。"""
+    return _dict(KEY_DRAFT_VERSIONS).get(name, 0)
+
+
+def set_draft(name: str, df: pd.DataFrame) -> None:
+    """下書きを書きかえる（入力欄で行を足したとき）。番号を増やし、表を下書きから作り直す。"""
+    _dict(KEY_DRAFTS)[name] = df.copy()
+    _dict(KEY_DRAFT_BASES).pop(name, None)
+    versions = _dict(KEY_DRAFT_VERSIONS)
+    versions[name] = versions.get(name, 0) + 1
+
+
+def get_entry_count() -> int:
+    """入力欄の番号を返す（費目・金額・メモの欄の key に付ける）。"""
+    return st.session_state[KEY_ENTRY_COUNT]
+
+
+def next_entry() -> None:
+    """入力欄の番号を1つ増やす（行を足したあとに、費目・金額・メモの欄を空に戻すため）。"""
+    st.session_state[KEY_ENTRY_COUNT] += 1
 
 
 def has_draft(*names: str) -> bool:

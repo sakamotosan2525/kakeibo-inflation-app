@@ -1,6 +1,7 @@
 """家計簿の入力（担当：メンバーA。明細CSVの取り込みはメンバーC）。
 
-- 1か月分のまとめ入力：年月を選び、収入と支出を表（st.data_editor）でまとめて入れる（日付には最初からその月の1日を入れる）
+- 1か月分のまとめ入力：年月を選び、収入と支出を入れる。上の入力欄（クリックだけで入れられる）で1行ずつ足すか、
+  表（st.data_editor）に直接入れる（日付には最初からその月の1日を入れる）
 - 入力済みの内容を直す・消す・足す：その月のデータがあるときは、入力済みの表でセルを直したり行を消したりして「変更を保存」
 - 固定費の登録：家賃・スマホ代・サブスクなどを登録し、まだ入力していない月の表に最初から入れる
 - 保存前の入力は下書きとして session_state に残す（タブや別の画面へ移って戻っても消えない。保存したら下書きを消す）
@@ -9,12 +10,13 @@
 
 計算（表から行を作る・入力済みの表で置きかえる・上書きと追加でまとめる・固定費の重複の確認・CSVの読み書き）は
 src/data_io.py、session_state の読み書き（下書きも）は src/state.py の関数を使う。
-使う部品：st.selectbox、st.data_editor、st.fragment、st.button、st.radio、
+使う部品：st.selectbox、st.date_input、st.number_input、st.text_input、st.data_editor、st.fragment、st.button、st.radio、
           st.file_uploader、st.download_button
 """
 
 import pandas as pd
 import streamlit as st
+from streamlit.errors import StreamlitInvalidLayoutContextError
 
 from src.constants import (
     AMOUNT_MAX,
@@ -36,6 +38,7 @@ from src.data_io import (
     MERGE_APPEND,
     MERGE_MODES,
     add_fixed_costs,
+    append_rows,
     apply_month_edit,
     clean_fixed_costs,
     edit_table,
@@ -60,18 +63,22 @@ from src.state import (
     bind_widget,
     clear_drafts,
     draft_name,
+    draft_version,
     editor_base,
     get_data_choice,
     get_editor_version,
+    get_entry_count,
     get_fixed_costs,
     get_input_month,
     get_user_kakeibo,
     has_draft,
     mark_downloaded,
+    next_entry,
     mark_fixed_downloaded,
     pop_message,
     reset_editors,
     save_draft,
+    set_draft,
     set_fixed_costs,
     set_message,
     set_target_month,
@@ -85,6 +92,10 @@ KEY_SAVE_MODE = "input_save_mode"
 KEY_SAVE_MONTH = "input_save_month"
 KEY_SAVE_EDIT = "input_save_edit"
 KEY_SAVE_FIXED = "input_save_fixed"
+KEY_ADD_ROW = "input_add_row"            # 1か月分の入力の「この行を足す」
+KEY_ADD_FIXED_ROW = "input_add_fixed_row"  # 固定費の「この行を足す」
+ENTRY_MONTH = "entry"                    # 1か月分の入力の入力欄の key の頭
+ENTRY_FIXED = "entry_fixed"              # 固定費の入力欄の key の頭
 KEY_APPLY_FIXED = "input_apply_fixed"
 KEY_DOWNLOAD_KAKEIBO = "download_kakeibo"
 KEY_UPLOAD_KAKEIBO = "upload_kakeibo"
@@ -165,16 +176,81 @@ def draft_editor(name: str, default: pd.DataFrame, key: str, **kwargs) -> pd.Dat
     """下書きを残す入力の表（st.data_editor）を描き、中身を返す。
 
     表の中身は下書き（src/state.py）に写しておき、別の画面から戻ったときは下書きから表を作り直す。
+    入力欄で行を足して下書きを書きかえたときは、下書きの番号が変わるので、表を作り直す。
 
     Args:
         name: 下書きの名前（draft_name で作る）
         default: 下書きがないときに最初に出す表
-        key: st.data_editor の key
+        key: st.data_editor の key の頭（後ろに下書きの番号を付ける）
         **kwargs: st.data_editor に渡すほかの引数（column_config など）
     """
+    key = f"{key}_{draft_version(name)}"
     edited = st.data_editor(editor_base(name, key, default), key=key, **kwargs)
     save_draft(name, key, edited)
     return edited
+
+
+def entry_fields(prefix: str, month: str | None = None) -> dict:
+    """1行ずつ入力する欄（区分・日付・費目・金額・メモ）を描き、入れた値を返す。
+
+    表のセルはダブルクリックしないと入力できないので、クリックだけで入れられるふつうの入力欄も用意する。
+    費目・金額・メモの欄の key には入力欄の番号を付け、行を足したら番号を増やして空に戻す
+    （区分と日付は、続けて同じ日の行を入れやすいように残す）。
+
+    Args:
+        prefix: 欄の key の頭
+        month: 入力する年月（"YYYY-MM"）。渡すと日付の欄を出す（固定費は日付なし）
+    Returns:
+        {区分, 日付（date か None）, 費目（未選択なら None）, 金額（未入力なら None）, メモ}
+    """
+    n = get_entry_count()
+    cols = st.columns([1.2, 1.3, 1.6, 1.3, 2] if month else [1.2, 1.6, 1.3, 2])
+    kind = cols[0].radio("区分", KINDS, index=1, horizontal=True, key=f"{prefix}_kind")
+    date = None
+    if month:
+        first_day = pd.Timestamp(f"{month}-01")
+        date = cols[1].date_input(
+            "日付", value=first_day.date(), min_value=first_day.date(),
+            max_value=(first_day + pd.offsets.MonthEnd(0)).date(), format="YYYY/MM/DD",
+            key=f"{prefix}_date_{month}",
+        )
+    rest = cols[-3:]
+    category = rest[0].selectbox(
+        "費目", INCOME_CATEGORIES if kind == KIND_INCOME else CPI_CATEGORIES, index=None,
+        placeholder="選んでください", key=f"{prefix}_category_{kind}_{n}",
+    )
+    amount = rest[1].number_input(
+        "金額（円）", min_value=AMOUNT_MIN, max_value=AMOUNT_MAX, value=None, step=1,
+        placeholder="例：1200", key=f"{prefix}_amount_{n}",
+    )
+    memo = rest[2].text_input("メモ（なくてもよい）", max_chars=50, key=f"{prefix}_memo_{n}")
+    return {COL_KIND: kind, COL_DATE: date, COL_CATEGORY: category, COL_AMOUNT: amount, COL_MEMO: memo}
+
+
+def rerun_section() -> None:
+    """入力の部分（st.fragment）だけを動かし直す。
+
+    st.rerun(scope="fragment") は、その部分だけを動かし直しているときにしか使えない
+    （画面全体を動かしているときはエラーになる）ので、そのときは画面全体を動かし直す。
+    """
+    try:
+        st.rerun(scope="fragment")
+    except StreamlitInvalidLayoutContextError:
+        st.rerun()
+
+
+def entry_error(entry: dict) -> str | None:
+    """入力欄の値が足りないときの文を返す（足りていれば None）。"""
+    if not entry[COL_CATEGORY]:
+        return "費目を選んでください。"
+    if entry[COL_AMOUNT] is None:
+        return "金額を入れてください。"
+    return None
+
+
+def entry_text(entry: dict) -> str:
+    """足した行のお知らせの文（例：「支出に 食料 1,200円 を足しました」）。"""
+    return f"{entry[COL_KIND]}に {entry[COL_CATEGORY]} {int(entry[COL_AMOUNT]):,}円 を足しました。"
 
 
 @st.fragment
@@ -187,8 +263,14 @@ def month_input_section(month: str, prefill: pd.DataFrame | None, has_month: boo
     version = get_editor_version()
     income_name = draft_name(DRAFT_INCOME, month)
     expense_name = draft_name(DRAFT_EXPENSE, month)
-    note = st.empty()   # 下書きがあるときの注意（表を描いたあとで中身を入れる）
 
+    # 1行ずつ入力する欄（足した行は下の表に入る）
+    st.markdown("**1行ずつ入力**")
+    entry = entry_fields(ENTRY_MONTH, month)
+    add_clicked = st.button("この行を足す", key=KEY_ADD_ROW, icon=":material/add:")
+    entry_message = st.empty()   # 入力欄の値が足りないときの注意
+
+    note = st.empty()   # 下書きがあるときの注意（表を描いたあとで中身を入れる）
     st.markdown(f"**{label}の収入**")
     income = draft_editor(
         income_name,
@@ -207,9 +289,30 @@ def month_input_section(month: str, prefill: pd.DataFrame | None, has_month: boo
         hide_index=True,
         column_config={**date_config(month), **editor_config(CPI_CATEGORIES)},
     )
-    st.caption("行は表の下の「＋」で増やせます。金額が空・0の行は保存しません。")
+    st.caption(
+        "上の入力欄で足した行は、この表に入ります。表のセルはダブルクリック（またはクリックしてEnter）で直せます。"
+        "金額が空・0の行は保存しません。"
+    )
     if has_draft(income_name, expense_name):
         note.warning(UNSAVED_NOTE.format(button="この月の分を保存"))
+
+    if add_clicked:
+        error = entry_error(entry)
+        if error:
+            entry_message.warning(error)
+        else:
+            # 区分に合う表（収入か支出）の下書きに1行足し、表を作り直す
+            name, table = (income_name, income) if entry[COL_KIND] == KIND_INCOME else (expense_name, expense)
+            row = pd.DataFrame({
+                COL_DATE: [pd.Timestamp(entry[COL_DATE])],
+                COL_CATEGORY: [entry[COL_CATEGORY]],
+                COL_AMOUNT: [int(entry[COL_AMOUNT])],
+                COL_MEMO: [entry[COL_MEMO]],
+            })
+            set_draft(name, append_rows(table, row))
+            next_entry()   # 費目・金額・メモの欄を空に戻す
+            st.toast(entry_text(entry) + "最後に「この月の分を保存」を押してください。")
+            rerun_section()
 
     mode = MERGE_APPEND
     if has_month:
@@ -284,7 +387,14 @@ def fixed_section() -> None:
     """固定費の表と、保存のボタン（st.fragment にする理由は month_input_section と同じ）。"""
     fixed = get_fixed_costs()
     name = draft_name(DRAFT_FIXED)
+
+    st.markdown("**1行ずつ入力**")
+    entry = entry_fields(ENTRY_FIXED)
+    add_clicked = st.button("この行を足す", key=KEY_ADD_FIXED_ROW, icon=":material/add:")
+    entry_message = st.empty()
+
     note = st.empty()
+    st.markdown("**登録する固定費**")
     fixed_editor = draft_editor(
         name,
         fixed.assign(**{COL_AMOUNT: pd.array(fixed[COL_AMOUNT].to_numpy(), dtype="Int64")}),
@@ -296,9 +406,28 @@ def fixed_section() -> None:
             **editor_config(INCOME_CATEGORIES + CPI_CATEGORIES),
         },
     )
-    st.caption("支出の費目は10大費目から選んでください（収入の費目を選んだ支出の行は保存しません）。")
+    st.caption(
+        "上の入力欄で足した行は、この表に入ります。表のセルはダブルクリック（またはクリックしてEnter）で直せます。"
+        "支出の費目は10大費目から選んでください（収入の費目を選んだ支出の行は保存しません）。"
+    )
     if has_draft(name):
         note.warning(UNSAVED_NOTE.format(button="固定費を保存"))
+
+    if add_clicked:
+        error = entry_error(entry)
+        if error:
+            entry_message.warning(error)
+        else:
+            row = pd.DataFrame({
+                COL_KIND: [entry[COL_KIND]],
+                COL_CATEGORY: [entry[COL_CATEGORY]],
+                COL_AMOUNT: [int(entry[COL_AMOUNT])],
+                COL_MEMO: [entry[COL_MEMO]],
+            })
+            set_draft(name, append_rows(fixed_editor, row))
+            next_entry()
+            st.toast(entry_text(entry) + "最後に「固定費を保存」を押してください。")
+            rerun_section()
 
     if st.button("固定費を保存", type="primary", key=KEY_SAVE_FIXED):
         new_fixed, skipped = clean_fixed_costs(fixed_editor)
