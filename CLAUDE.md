@@ -33,7 +33,8 @@
 | `settings.py` | A | 秘密情報の読み込み `get_secret(name)` | － |
 | `data_io.py` | A | 家計簿の読み込み・形をそろえる・CSVの変換 | － |
 | `state.py` | A | `st.session_state` の共通関数 | － |
-| `ui.py` | A | 共通の表示（`require_kakeibo`、`show_placeholder`、`show_disclaimer`） | － |
+| `ui.py` | A | 共通の表示（`require_kakeibo`、`show_placeholder`、`show_disclaimer`、`apply_common_style`） | － |
+| `chart_style.py` | A | グラフの決まり（色・字の大きさ・数字の書き方、共通の見た目を付ける `style_chart`） | － |
 | `savings.py` | A | 貯金・投資の計算とグラフ | `02_savings_investment_simulation.ipynb` |
 | `spending.py` | B | 月ごとの収支、費目別の割合、前月比・前年同月比 | `03_horie_spending_and_cpi.ipynb` |
 | `cpi.py` | B | CPIの取得と物価上昇率、3パターン、自分の物価上昇率 | `03_horie_spending_and_cpi.ipynb` |
@@ -73,7 +74,7 @@
 ## 関数の決まり（`src/` の各ファイルのdocstringにも同じことを書いている）
 - 家計簿は「日付・区分・費目・金額・メモ」の列のDataFrameで受け取る（日付は日付型、金額は整数、支出もプラスの値。列名は `src/constants.py` の定数を使う）
 - 計算の関数とグラフの関数を分ける。`src/` の関数の中では `st.` を使わない（例外：データを取得する関数に付ける `@st.cache_data` と、Aの共通部分 `src/settings.py`・`src/state.py`・`src/ui.py`）
-- グラフの関数は matplotlib の Figure を返すだけにする（PNGの保存はしない）。日本語の表示は `matplotlib_fontja` を使う
+- グラフの関数は Altair のグラフ（`alt.Chart`）を返すだけにする。画面では `st.altair_chart(..., width="stretch")` で出す。色・字の大きさ・数字の書き方は `src/chart_style.py` を使う
 - ファイルのパスは `src/constants.py` の定数（`DATA_DIR`、`CACHE_DIR` など）を使う（今いるフォルダに頼らない）
 - 関数には日本語のdocstring、計算式には日本語のコメントを書く
 - 家計簿のデータを使う画面は、最初に `df = require_kakeibo()` を呼ぶ
@@ -105,6 +106,6 @@
 - 起動：`streamlit run main.py`、テスト：`pytest`（`pytest.ini` で `src` を import できるようにしている）
 - 画面のフォルダは `app_pages/`。`pages/` という名前にすると Streamlit が古い方式の複数画面だと判定し、起動直後にメニューが英語名で出るなどするので使わない
 - サイドバーの選択は、保存用のキーとウィジェット用のキーを分けて `on_change` で写している（画面を切り替えても値が消えないようにするため。`src/state.py`）
-- グラフの日本語表示は `matplotlib-fontja`（`import matplotlib_fontja`）。`japanize-matplotlib` は Python 3.12 以降でエラーになるので使わない
+- ノートブックのグラフの日本語表示は `matplotlib-fontja`（`import matplotlib_fontja`）。`japanize-matplotlib` は Python 3.12 以降でエラーになるので使わない
 - フォルダ：`data/`（CSV）、`data/cache/`（yfinance取得データ。gitに入れない）、`data/user/`（個人の家計簿。gitに入れない）、`notebooks/`、`outputs/`（ノートブックのグラフPNG）、`app_pages/`、`src/`、`tests/`、`docs/`（作業メモ）
 - ノートブック：各セルの前に日本語のMarkdown、計算式には日本語コメント、関数にはdocstring
