@@ -42,7 +42,8 @@ filtered_monthly = monthly.loc[start_ym:end_ym]
 # 収支は収入・支出より桁が小さく、同じグラフだと見えにくいので、2つのグラフに分ける。
 # st.line_chart は縦軸を0から始めず、線がはみ出すことがあるので、altair で縦軸を0からにする
 plot_df = filtered_monthly.reset_index()   # 列：月・収入・支出・収支 …
-x_month = alt.X("月:N", title="月", sort=None)
+# 月の目盛りは縦向き（90度）だと読みにくいので、斜め（45度）にする
+x_month = alt.X("月:N", title="月", sort=None, axis=alt.Axis(labelAngle=-45))
 
 # 収入・支出の折れ線（収入は緑、支出は赤。ホームの明細と同じ色）
 income_expense = plot_df.melt(id_vars="月", value_vars=["収入", "支出"], var_name="区分", value_name="金額")
@@ -70,7 +71,7 @@ st.altair_chart(
         color=alt.condition(alt.datum["収支"] >= 0, alt.value(COLOR_PLUS), alt.value(COLOR_MINUS)),
         tooltip=["月", alt.Tooltip("収支:Q", format=FORMAT_YEN)],
     )
-    .properties(height=220)),
+    .properties(height=260)),  # 縦軸の名前「収支（円）」が切れない高さ
     width="stretch",
 )
 

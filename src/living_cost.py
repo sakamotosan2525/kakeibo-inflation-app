@@ -26,7 +26,7 @@ from collections.abc import Iterable, Mapping
 import altair as alt
 import pandas as pd
 
-from src.chart_style import COLOR_MAIN, FONT_LABEL, FORMAT_YEN, style_chart, yen_title
+from src.chart_style import COLOR_MAIN, COLOR_TEXT, FONT_LABEL, FORMAT_YEN, style_chart, yen_title
 from src.constants import (
     COL_AMOUNT,
     COL_CATEGORY,
@@ -113,7 +113,8 @@ def plot_living_costs(costs: pd.DataFrame) -> alt.LayerChart:
         Altair のグラフ（棒と数字を重ねて、style_chart を付けたもの）
     """
     # 時点ごとの合計 = 費目の生活費の合計
-    totals = costs.sum(axis=1)
+    # 円未満は四捨五入しておく（棒の上の数字とマウスを乗せたときの数字を同じにするため）
+    totals = costs.sum(axis=1).round()
     data = pd.DataFrame({"時点": totals.index.astype(str), "金額": totals.to_numpy()})
     data["表示"] = [f"{value:,.0f}円" for value in data["金額"]]
 
@@ -130,6 +131,6 @@ def plot_living_costs(costs: pd.DataFrame) -> alt.LayerChart:
         tooltip=[alt.Tooltip("時点:N"), alt.Tooltip("金額:Q", title="月間生活費（円）", format=FORMAT_YEN)],
     )
     bars = base.mark_bar(color=COLOR_MAIN, size=60)
-    labels = base.mark_text(dy=-10, fontSize=FONT_LABEL).encode(text="表示:N")
+    labels = base.mark_text(dy=-12, fontSize=FONT_LABEL, fontWeight="bold", color=COLOR_TEXT).encode(text="表示:N")
     # 重ねたあとの一番外に style_chart を付ける
     return style_chart((bars + labels).properties(height=360))

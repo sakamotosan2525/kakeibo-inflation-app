@@ -4,7 +4,8 @@
 
 - 色：家計にとって良い変化は緑（COLOR_PLUS）、悪い変化は赤（COLOR_MINUS）。
   1色で足りるグラフは COLOR_MAIN。費目など、区別するためだけの色は CATEGORY_COLORS（10色まで）
-- 字の大きさ：目盛り14px、軸の名前と凡例15px、題名17px（style_chart で付く）
+- 字の大きさ：目盛り16px、軸の名前と凡例16px、題名18px。字の色は薄い灰色ではなく濃い色（COLOR_TEXT）
+  （どちらも style_chart で付く）
 - 数字：金額は3けたごとのカンマ（FORMAT_YEN）で、軸の名前に「（円）」を付ける（yen_title）。
   割合は FORMAT_PCT（例：32.1%）
 - グラフの関数は Altair のグラフを返すだけにする。画面では st.altair_chart(..., width="stretch") で出す
@@ -32,6 +33,7 @@ import altair as alt
 COLOR_PLUS = "#1a9e5a"    # 家計にとって良い変化（収入、黒字、増えた貯金など）：緑
 COLOR_MINUS = "#d64545"   # 家計にとって悪い変化（支出、赤字、目減りなど）：赤
 COLOR_MAIN = "#4c78a8"    # 1色で足りるグラフの色：青（良い・悪いの意味を持たない）
+COLOR_TEXT = "#31333f"    # 目盛り・軸の名前・凡例・数字の字の色（Streamlit の本文と同じ濃い色。薄い灰色だと読みにくいため）
 
 # 区別するためだけの色の並び（費目など。10色まで）。
 # 良い・悪いと読まれないように、緑と赤に近い色は入れていない
@@ -49,11 +51,11 @@ CATEGORY_COLORS = [
 ]
 
 # ---- 字の大きさ（px） ----
-FONT_TICK = 14     # 軸の目盛り
-FONT_AXIS = 15     # 軸の名前
-FONT_LEGEND = 15   # 凡例
-FONT_TITLE = 17    # 題名
-FONT_LABEL = 15    # 棒の上などに書く数字（mark_text の fontSize に使う）
+FONT_TICK = 16     # 軸の目盛り
+FONT_AXIS = 16     # 軸の名前
+FONT_LEGEND = 16   # 凡例
+FONT_TITLE = 18    # 題名
+FONT_LABEL = 18    # 棒の上などに書く数字（mark_text の fontSize に使う。太字にする）
 
 # ---- 数字の書き方（d3-format の書き方。alt.Axis(format=...)、alt.Tooltip(format=...) に使う） ----
 FORMAT_YEN = ",.0f"   # 金額：3けたごとのカンマ（例：133,000）
@@ -79,10 +81,12 @@ def style_chart(chart):
     """
     return (
         chart
-        # 軸：目盛りと軸の名前の字を大きくする
-        .configure_axis(labelFontSize=FONT_TICK, titleFontSize=FONT_AXIS)
-        # 凡例：字を大きくし、長い名前（「食料 32.1%」など）が「…」で切れないように幅の上限をなくす
-        .configure_legend(labelFontSize=FONT_LEGEND, titleFontSize=FONT_LEGEND, labelLimit=0)
-        # 題名：字を大きくし、左にそろえる
-        .configure_title(fontSize=FONT_TITLE, anchor="start")
+        # 軸：目盛りと軸の名前の字を大きく、濃い色にする（Streamlit の初期設定は小さく薄い灰色）
+        .configure_axis(labelFontSize=FONT_TICK, titleFontSize=FONT_AXIS,
+                        labelColor=COLOR_TEXT, titleColor=COLOR_TEXT)
+        # 凡例：字を大きく、濃い色にし、長い名前（「食料 32.1%」など）が「…」で切れないように幅の上限をなくす
+        .configure_legend(labelFontSize=FONT_LEGEND, titleFontSize=FONT_LEGEND,
+                          labelColor=COLOR_TEXT, titleColor=COLOR_TEXT, labelLimit=0)
+        # 題名：字を大きく、濃い色にし、左にそろえる
+        .configure_title(fontSize=FONT_TITLE, color=COLOR_TEXT, anchor="start")
     )

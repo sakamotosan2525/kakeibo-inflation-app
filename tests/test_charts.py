@@ -7,7 +7,7 @@
 import altair as alt
 import pandas as pd
 
-from src.chart_style import style_chart
+from src.chart_style import COLOR_TEXT, style_chart
 from src.living_cost import calculate_living_costs, plot_living_costs
 from src.spending import category_share
 from src.spending_charts import plot_category_pie
@@ -69,9 +69,12 @@ def test_living_costs_zero():
 
 
 def test_style_chart_sets_font_sizes():
-    """style_chart で、目盛り・軸の名前・凡例・題名の字の大きさが付く。"""
+    """style_chart で、目盛り・軸の名前・凡例・題名の字の大きさと色が付く。"""
     spec = style_chart(alt.Chart(pd.DataFrame({"x": [1]})).mark_point().encode(x="x:Q")).to_dict()
-    assert spec["config"]["axis"]["labelFontSize"] == 14
-    assert spec["config"]["axis"]["titleFontSize"] == 15
-    assert spec["config"]["legend"]["labelFontSize"] == 15
-    assert spec["config"]["title"]["fontSize"] == 17
+    assert spec["config"]["axis"]["labelFontSize"] == 16
+    assert spec["config"]["axis"]["titleFontSize"] == 16
+    assert spec["config"]["legend"]["labelFontSize"] == 16
+    assert spec["config"]["title"]["fontSize"] == 18
+    # 字の色は薄い灰色ではなく濃い色
+    assert spec["config"]["axis"]["labelColor"] == COLOR_TEXT
+    assert spec["config"]["legend"]["labelColor"] == COLOR_TEXT
