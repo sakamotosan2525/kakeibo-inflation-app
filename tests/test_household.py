@@ -126,3 +126,11 @@ def test_plot_handles_zero_and_no_change():
     df, col = calculate_household_forecast(CURRENT, 1, 1, [], 0, 0, 1, 0.0,
                                             adult_multipliers=DEFAULT_ADULT_MULTIPLIERS)
     assert isinstance(plot_household_comparison(df, col), alt.Chart)
+
+
+def test_plot_shows_all_category_labels():
+    """x軸の費目名を間引かない（labelOverlap=False）。間引くと10個のうち5個しか出ないため。"""
+    df, col = calculate_household_forecast(CURRENT, 1, 2, [], 0, 0, 5, 0.02,
+                                            adult_multipliers=DEFAULT_ADULT_MULTIPLIERS)
+    axis = plot_household_comparison(df, col).to_dict()["encoding"]["x"]["axis"]
+    assert axis["labelOverlap"] is False

@@ -701,13 +701,15 @@ def plot_household_comparison(forecast_df: pd.DataFrame, future_col: str) -> alt
     legend_labels = [label_now] + [label for label, _, _ in parts]
     chart = alt.Chart(data).mark_bar().encode(
         x=alt.X(f"{COL_CATEGORY}:N", title=None, sort=categories,
-                axis=alt.Axis(labelAngle=-30, labelLimit=0)),
+                # 費目名が重なっても間引かず、10個とも出す（斜めにして重なりを防ぐ）
+                axis=alt.Axis(labelAngle=-45, labelLimit=0, labelOverlap=False)),
         xOffset=alt.XOffset("時点:N", sort=[label_now, label_future]),   # 費目の中で「今」と試算を並べる
         y=alt.Y("金額:Q", title=yen_title("月間支出"), stack="zero", axis=alt.Axis(format=FORMAT_YEN)),
         color=alt.Color(
             "内訳:N",
             scale=alt.Scale(domain=legend_labels, range=CATEGORY_COLORS[:1] + [CATEGORY_COLORS[1], CATEGORY_COLORS[4], CATEGORY_COLORS[3]]),
-            legend=alt.Legend(title=None, orient="bottom", columns=2, labelLimit=0, symbolSize=300),
+            # 凡例は1列（2列だと幅が狭い画面で右が切れるため）
+            legend=alt.Legend(title=None, orient="bottom", columns=1, labelLimit=0, symbolSize=300),
         ),
         order=alt.Order("順:Q"),   # 試算の棒は下から大人の分 → 子供の分 → 犬・猫の分
         tooltip=[
