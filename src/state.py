@@ -51,6 +51,17 @@ KEY_INPUT_MONTH = "input_month"              # 入力する年月（"YYYY-MM" �
 WIDGET_INPUT_MONTH = "_widget_input_month"
 KEY_EDITOR_VERSION = "editor_version"        # 入力の表を空に戻すための番号（保存したら1つ増やす）
 KEY_MESSAGE = "page_message"                 # st.rerun() のあとに出すお知らせ（文字列か None）
+# 保存前の入力の下書き（{下書きの名前: DataFrame} か None）。タブや画面を移っても入力を残すため。
+# 名前は draft_name() で作る（例："収入/2026-10"、"入力済み/2026-10"、"固定費"）
+KEY_DRAFTS = "input_drafts"
+# 入力の表に渡した元の表（{下書きの名前: (表の key, DataFrame)} か None）。下書きから表を作り直すときに使う
+KEY_DRAFT_BASES = "input_draft_bases"
+
+# 下書きの種類（draft_name の part）
+DRAFT_INCOME = "収入"
+DRAFT_EXPENSE = "支出"
+DRAFT_EDIT = "入力済み"
+DRAFT_FIXED = "固定費"
 
 # キー → 初期値
 _DEFAULTS = {
@@ -63,6 +74,8 @@ _DEFAULTS = {
     KEY_INPUT_MONTH: None,
     KEY_EDITOR_VERSION: 0,
     KEY_MESSAGE: None,
+    KEY_DRAFTS: None,
+    KEY_DRAFT_BASES: None,
     KEY_SAV_MONTHLY: savings.DEFAULT_MONTHLY,
     KEY_SAV_YEARS: savings.DEFAULT_YEARS,
     KEY_SAV_DEPOSIT_PCT: savings.DEFAULT_DEPOSIT_RATE_PCT,
@@ -247,3 +260,80 @@ def set_target_month(month: str | None) -> None:
 def available_months(df: pd.DataFrame | None) -> list[str]:
     """家計簿にある月の一覧を "YYYY-MM" の文字列で、古い順に返す。"""
     return months_in(df)
+
+
+# ---------------------------------------------------------------------
+# 保存前の入力の下書き（家計簿の入力画面の表）
+# ---------------------------------------------------------------------
+# st.data_editor の編集中の中身は、その表が描かれている間だけ残る。
+# 別の画面へ行くと Streamlit が表の中身を消すので、表の中身を下書きとして別のキーに写しておき、
+# 戻ってきたときは下書きから表を作り直す。
+
+def _dict(key: str) -> dict:
+    """session_state の dict を返す（まだなければ空の dict を入れる。利用者ごとに別の dict にするため）。"""
+    if st.session_state[key] is None:
+        st.session_state[key] = {}
+    return st.session_state[key]
+
+
+def draft_name(part: str, month: str | None = None) -> str:
+    """下書きの名前を返す。例：draft_name(DRAFT_INCOME, "2026-10") → "収入/2026-10"、draft_name(DRAFT_FIXED) → "固定費"。"""
+    return part if month is None else f"{part}/{month}"
+
+
+def editor_base(name: str, editor_key: str, default: pd.DataFrame) -> pd.DataFrame:
+    """入力の表（st.data_editor）に渡す元の表を返す。
+
+    表がこの画面で描かれ続けている間は、前と同じ元の表を返す
+    （st.data_editor は、元の表に「直したところ」を足して中身を作るので、元の表を変えると直したところがずれる）。
+    表の中身が消えたとき（別の画面から戻った・表の key が変わった）は、下書きがあれば下書きから、
+    なければ default から作り直す。
+
+    Args:
+        name: 下書きの名前（draft_name で作る）
+        editor_key: st.data_editor の key
+        default: 下書きがないときの表（固定費を入れた表など）
+    Returns:
+        st.data_editor に渡す表
+    """
+    bases = _dict(KEY_DRAFT_BASES)
+    stored = bases.get(name)
+    if stored is None or stored[0] != editor_key or editor_key not in st.session_state:
+        draft = _dict(KEY_DRAFTS).get(name)
+        base = default if draft is None else draft
+        bases[name] = (editor_key, base)
+        return base
+    return stored[1]
+
+
+def save_draft(name: str, editor_key: str, edited: pd.DataFrame) -> None:
+    """st.data_editor の中身を下書きに写す（表で何か直したとき、または下書きがもうあるとき）。
+
+    Args:
+        name: 下書きの名前
+        editor_key: st.data_editor の key（直したところがあるかを調べる）
+        edited: st.data_editor が返した表
+    """
+    widget = st.session_state.get(editor_key) or {}
+    changed = any(widget.get(k) for k in ("edited_rows", "added_rows", "deleted_rows"))
+    drafts = _dict(KEY_DRAFTS)
+    if changed or name in drafts:
+        drafts[name] = edited.copy()
+
+
+def has_draft(*names: str) -> bool:
+    """名前のどれかの下書きがあれば True を返す。"""
+    drafts = _dict(KEY_DRAFTS)
+    return any(name in drafts for name in names)
+
+
+def clear_drafts(*prefixes: str) -> None:
+    """名前が prefixes のどれかで始まる下書きを消す（保存したとき）。
+
+    例：clear_drafts(draft_name(DRAFT_INCOME, "2026-10")) はその月の収入の下書きだけ、
+    clear_drafts(DRAFT_EDIT) は全部の月の入力済みの下書きを消す。
+    """
+    for key in (KEY_DRAFTS, KEY_DRAFT_BASES):
+        table = _dict(key)
+        for name in [n for n in table if n.startswith(prefixes)]:
+            del table[name]
