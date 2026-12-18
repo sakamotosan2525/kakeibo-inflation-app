@@ -3,7 +3,7 @@
 関数：
 - calculate_household_forecast：大人の人数・子供（ライフステージ別）・犬・猫が変わったときの
   費目別の月間生活費を試算する（予測ではなく、目安の金額を前提に置いた試算）
-- plot_household_comparison：今と試算の費目別の月間支出を比べる棒グラフ
+- plot_household_comparison：今と試算の費目別の月間支出を比べる棒グラフ（Altair。改修⑨でAが matplotlib から直した）
 - load_adult_multipliers：大人の人数による支出の倍率を、e-Stat の家計調査（世帯人員別）から読み込む
   （取れないときは予備の目安係数 DEFAULT_ADULT_MULTIPLIERS）
 使う画面：app_pages/living_cost.py
@@ -14,8 +14,8 @@
 - 計算の関数とグラフの関数を分ける。src/ の関数の中では st. を使わない
   （例外：データを取得する関数に付ける @st.cache_data と、Aの共通部分
    src/settings.py・src/state.py・src/ui.py）
-- グラフの関数は matplotlib の Figure を返すだけにする（PNGの保存はしない）。
-  日本語の表示は matplotlib_fontja（import matplotlib_fontja）を使う
+- グラフの関数は Altair のグラフ（alt.Chart など）を返すだけにする。
+  画面では st.altair_chart(..., width="stretch") で出す。色・字の大きさ・数字の書き方は src/chart_style.py を使う
 - ファイルのパスは src/constants.py の定数（DATA_DIR、CACHE_DIR など）を使う
 - 関数には日本語のdocstring、計算式には日本語のコメントを書く
 - 他人のノートブックのコードはコピーしない（移すのはそのノートブックの担当者）
@@ -26,14 +26,13 @@ import re
 import time
 from pathlib import Path
 
-import matplotlib.pyplot as plt
-import matplotlib_fontja  # noqa: F401
+import altair as alt
 import numpy as np
 import pandas as pd
 import requests
 import streamlit as st
-from matplotlib.figure import Figure
 
+from src.chart_style import CATEGORY_COLORS, FORMAT_YEN, style_chart, yen_title
 from src.constants import (
     CACHE_DIR,
     COL_CATEGORY,
@@ -658,66 +657,67 @@ def calculate_household_forecast(
     return result_df, future_col
 
 
-def plot_household_comparison(forecast_df: pd.DataFrame, future_col: str) -> Figure:
-    """現在と試算の費目別月間支出を並べた比較棒グラフ（Figure）を作成する。
+def plot_household_comparison(forecast_df: pd.DataFrame, future_col: str) -> alt.Chart:
+    """今と試算の費目別の月間支出を並べた棒グラフを返す（Altair）。
 
-    将来の棒グラフは「大人ベース」「子供増分」「ペット増分」の3段積み上げで描画する。
+    - 費目ごとに「今」と「◯年後の試算」の棒を並べる
+    - 試算の棒は「大人の分」「子供の分」「犬・猫の分」の3段積み上げ（下から順に）
+    - 色は src/chart_style.py の区別するための色（今＝青、大人の分＝オレンジ、子供の分＝黄、犬・猫の分＝紫）
+    - マウスを乗せると、費目・内訳・金額と、その棒の合計が出る
+
+    Args:
+        forecast_df: calculate_household_forecast の結果
+        future_col: 試算の列の列名（例：「5年後の試算」）
+    Returns:
+        Altair のグラフ（style_chart を付けたもの）
     """
-    fig, ax = plt.subplots(figsize=(10, 5))
+    categories = forecast_df[COL_CATEGORY].astype(str).tolist()
+    future_total = forecast_df[future_col].to_numpy(dtype=float)
 
-    categories = forecast_df[COL_CATEGORY].tolist()
-    current_vals = forecast_df["現在（1か月平均）"].to_numpy()
-    future_total = forecast_df[future_col].to_numpy()
+    # 物価上昇率を反映したあとの内訳（大人の分・子供の分・犬・猫の分）を、反映前の割合で分ける
+    # 倍率 = 試算の合計 ÷（大人の分 + 子供の分 + 犬・猫の分）、各内訳 = 反映前の内訳 × 倍率
+    raw_sum = (forecast_df["大人変化後ベース"] + forecast_df["子供増分"] + forecast_df["ペット増分"]).to_numpy(dtype=float)
+    inflation_ratio = np.divide(future_total, raw_sum, out=np.zeros_like(future_total), where=raw_sum > 0)
 
-    # 物価上昇率反映後の各内訳（大人ベース・子供増分・ペット増分）を比例配分で算出
-    raw_sum = (
-        forecast_df["大人変化後ベース"]
-        + forecast_df["子供増分"]
-        + forecast_df["ペット増分"]
+    label_now = "今"
+    label_future = future_col
+    parts = [   # （内訳の凡例の文, 反映前の列, 積む順）
+        (f"{future_col}（大人の分）", "大人変化後ベース", 1),
+        (f"{future_col}（子供の分）", "子供増分", 2),
+        (f"{future_col}（犬・猫の分）", "ペット増分", 3),
+    ]
+    rows = []
+    for i, category in enumerate(categories):
+        now = round(float(forecast_df["現在（1か月平均）"].iloc[i]))
+        rows.append({COL_CATEGORY: category, "時点": label_now, "内訳": label_now,
+                     "金額": now, "順": 0, "合計": now})
+        for label, column, order in parts:
+            amount = round(float(forecast_df[column].iloc[i]) * inflation_ratio[i])
+            if amount != 0:   # 0円の内訳は描かない（マウスを乗せたときに0円の段が出ないように）
+                rows.append({COL_CATEGORY: category, "時点": label_future, "内訳": label,
+                             "金額": amount, "順": order, "合計": round(future_total[i])})
+    data = pd.DataFrame(rows)
+
+    legend_labels = [label_now] + [label for label, _, _ in parts]
+    chart = alt.Chart(data).mark_bar().encode(
+        x=alt.X(f"{COL_CATEGORY}:N", title=None, sort=categories,
+                axis=alt.Axis(labelAngle=-30, labelLimit=0)),
+        xOffset=alt.XOffset("時点:N", sort=[label_now, label_future]),   # 費目の中で「今」と試算を並べる
+        y=alt.Y("金額:Q", title=yen_title("月間支出"), stack="zero", axis=alt.Axis(format=FORMAT_YEN)),
+        color=alt.Color(
+            "内訳:N",
+            scale=alt.Scale(domain=legend_labels, range=CATEGORY_COLORS[:1] + [CATEGORY_COLORS[1], CATEGORY_COLORS[4], CATEGORY_COLORS[3]]),
+            legend=alt.Legend(title=None, orient="bottom", columns=2, labelLimit=0, symbolSize=300),
+        ),
+        order=alt.Order("順:Q"),   # 試算の棒は下から大人の分 → 子供の分 → 犬・猫の分
+        tooltip=[
+            alt.Tooltip(f"{COL_CATEGORY}:N"),
+            alt.Tooltip("内訳:N"),
+            alt.Tooltip("金額:Q", title="金額（円）", format=FORMAT_YEN),
+            alt.Tooltip("合計:Q", title="この棒の合計（円）", format=FORMAT_YEN),
+        ],
+    ).properties(
+        # 高さは題名・費目の名前・下の凡例も含めた全体（画面で width="stretch" にすると、全体がこの高さに収まる）
+        height=600, title="家族構成の変化による費目別の月間支出の比較",
     )
-    inflation_ratio = np.where(raw_sum > 0, future_total / raw_sum, 0.0)
-    future_adult_part = forecast_df["大人変化後ベース"].to_numpy() * inflation_ratio
-    future_child_part = forecast_df["子供増分"].to_numpy() * inflation_ratio
-    future_pet_part = forecast_df["ペット増分"].to_numpy() * inflation_ratio
-
-    x = np.arange(len(categories))
-    width = 0.38
-
-    # 左側：現在の支出
-    ax.bar(x - width / 2, current_vals, width, label="現在", color="#6c8ebf")
-
-    # 右側：将来の支出（大人ベース → 子供増分 → ペット増分の3段積み上げ）
-    ax.bar(
-        x + width / 2,
-        future_adult_part,
-        width,
-        label=f"{future_col}（大人の分）",
-        color="#e07a5f",
-    )
-    ax.bar(
-        x + width / 2,
-        future_child_part,
-        width,
-        bottom=future_adult_part,
-        label=f"{future_col}（子供の分）",
-        color="#f2cc8f",
-    )
-    ax.bar(
-        x + width / 2,
-        future_pet_part,
-        width,
-        bottom=future_adult_part + future_child_part,
-        label=f"{future_col}（犬・猫の分）",
-        color="#81b29a",
-    )
-
-    ax.set_title("家族構成の変化による費目別月間支出の比較")
-    ax.set_ylabel("月間支出（円）")
-    ax.set_xticks(x)
-    ax.set_xticklabels(categories, rotation=30, ha="right")
-    ax.grid(axis="y", linestyle="--", alpha=0.5)
-    ax.legend()
-
-    fig.tight_layout()
-    plt.close(fig)
-    return fig
+    return style_chart(chart)

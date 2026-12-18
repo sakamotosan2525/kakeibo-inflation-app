@@ -5,7 +5,7 @@
 - 直近12か月の平均支出から、今・5年後・10年後の生活費を棒グラフで比べる
 - 費目別の内訳
 - 家族構成（大人・子供・犬・猫）が変わったときの生活費の試算（メンバーD、src/household.py）
-使う部品：st.segmented_control、st.multiselect、st.altair_chart、st.pyplot、st.metric、st.dataframe
+使う部品：st.segmented_control、st.multiselect、st.number_input、st.altair_chart、st.metric、st.dataframe
 使う関数：src/living_cost.py（C）、src/household.py（D）、物価上昇率の3パターンは src/savings.py の load_inflation_patterns
 （「貯金・投資の試算」と同じ値。中の計算は B の src/cpi.py）
 """
@@ -155,14 +155,16 @@ with col2:
         key="household_target_adults",
     )
 with col3:
-    years_ahead = st.slider(
-        "何年後",
+    # スライダーではなく数字の入力欄にする（キーボードで直接打てるように。＋−のボタンでも1年ずつ変えられる）
+    years_ahead = int(st.number_input(
+        "何年後（1〜30年）",
         min_value=1,
         max_value=30,
         value=5,
-        format="%d年後",
+        step=1,
+        format="%d",
         key="household_years_ahead",
-    )
+    ))
 
 # 2段目：増える子供（0〜5人）・犬（0〜5頭）・猫（0〜5匹）
 p_col1, p_col2, p_col3 = st.columns(3)
@@ -267,7 +269,7 @@ st.dataframe(
 )
 
 # 比較棒グラフ（大人の分＋子供の分＋犬・猫の分の3段積み上げ）
-st.pyplot(plot_household_comparison(forecast_df, future_col), width="stretch")
+st.altair_chart(plot_household_comparison(forecast_df, future_col), width="stretch")
 
 st.caption(
     f"※ 出典：{HOUSEHOLD_SOURCE_TEXT}\n\n"

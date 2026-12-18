@@ -12,7 +12,10 @@
 - style_chart は、できあがったグラフに最後に1回だけ付ける（layer などで重ねたときは一番外に付ける。
   Altair の configure は一番外のグラフにしか付けられないため）
 
-使う画面：app_pages/kakeibo_analysis.py、app_pages/living_cost.py（ほかの画面も順に Altair にそろえる）
+使う画面：app_pages/kakeibo_analysis.py、app_pages/living_cost.py、app_pages/savings.py
+（アプリのグラフはすべて Altair。app_pages/ と src/ では matplotlib を使わない。ノートブックは matplotlib のまま）
+- 凡例をグラフの下に出すときは、properties(height=...) を凡例も含めた全体の高さにする
+  （画面で width="stretch" にすると、題名・軸・凡例も含めた全体がこの高さに収まるため）
 
 関数の決まり（全員共通。CLAUDE.md にも同じことを書いている）
 - 家計簿は「日付・区分・費目・金額・メモ」の列のDataFrameで受け取る
