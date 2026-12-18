@@ -1,7 +1,10 @@
 """貯金・投資の試算（担当：メンバーA）。
 
-- 積立額・期間・預金金利・投資の年率・物価上昇率のパターンを入力欄やスライダーで変える
-- 元本・貯金・投資の金額と実質の価値（st.metric）、推移の折れ線グラフを表示する
+- 積立額・期間・預金金利・投資の年率・物価上昇率のパターンを入力欄で変える（どれもキーボードで数字を打てる）
+- 一番伝えたい数字：物価上昇を考えた実質の価値で貯金と投資を比べた結果を、結果の見出しのすぐ下に大きな字で出す
+  （元本との差が増えたら緑、減ったら赤）
+- 元本・貯金・投資の金額と実質の価値（st.metric の6つの枠）は「くわしい数字」の折りたたみに入れる
+- 推移の折れ線グラフ（Altair。src/chart_style.py の決まり）は折りたたまずに出す
 - 折りたたみ：投資の年率の内訳、過去の実際の値動きで積み立てた場合（設計書にない追加の機能）
 - 注意書き・試算の前提・出典を常に表示する
 - 家計簿がなくても使える画面なので require_kakeibo() は呼ばない
@@ -9,7 +12,6 @@
 使う関数：src/savings.py（A。物価上昇率の計算は B の src/cpi.py）、src/state.py（入力の保存）
 """
 
-import matplotlib.pyplot as plt
 import pandas as pd
 import streamlit as st
 
@@ -35,7 +37,10 @@ from src.state import (
 from src.ui import show_disclaimer
 
 st.title("貯金・投資の試算")
-st.caption("毎月いくらかを積み立てたとき、貯金と投資で将来いくらになるか、物価上昇を考えると今のお金でどのくらいの価値かを試算します。")
+st.markdown(
+    "毎月積み立てたとき、貯金と投資で将来いくらになり、物価上昇を考えると今のお金でどのくらいの価値かを試算します。"
+    "積立額・期間・投資の年率・物価上昇率のパターンなどを変えると、すぐ下の結果とグラフが変わります。"
+)
 
 # ---- 投資先（指数）を選ぶ ----
 # 投資先によって値動きのデータと年率の選択肢が変わるので、ほかの入力より先に置く
@@ -98,10 +103,13 @@ with left:
         step=sv.MONTHLY_STEP,
         **bind_widget(KEY_SAV_MONTHLY, WIDGET_SAV_MONTHLY),
     )
-    st.slider(
+    # スライダーではなく数字の入力欄にする（キーボードで直接打てるように。＋−のボタンでも1年ずつ変えられる）
+    st.number_input(
         "期間（年）",
         min_value=sv.YEARS_MIN,
         max_value=sv.YEARS_MAX,
+        step=1,
+        format="%d",
         **bind_widget(KEY_SAV_YEARS, WIDGET_SAV_YEARS),
     )
     st.number_input(
@@ -179,10 +187,28 @@ result = sv.summarize_simulation(sim, scenario)
 
 # ---- 結果 ----
 st.subheader(f"{years}年後の結果（試算）")
-st.caption(
-    f"実質の価値＝今の物価で見たときの価値（物価上昇{scenario}：年{inflation_rate:.2%}）。"
-    "矢印の数字は元本との差（かっこ内は元本に対する割合）です。"
+
+
+def colored_diff(diff: float) -> str:
+    """元本との差を、増えたら緑・減ったら赤の字にする（st.markdown・st.subheader の色の書き方）。
+
+    例：:green[+1,122,946円]、:red[−217,444円]（マイナスは見やすい全角の「−」にする）
+    """
+    if round(diff) == 0:
+        return "±0円"
+    text = f"{diff:+,.0f}円".replace("-", "−")
+    return f":green[{text}]" if diff > 0 else f":red[{text}]"
+
+
+# 一番伝えたい数字：物価上昇を考えた実質の価値で、貯金と投資を比べる（大きな字で2行）
+st.markdown(f"**{years}年後の実質の価値**（今の物価で見たとき。物価上昇{scenario}：年{inflation_rate:.2%}）")
+st.subheader(
+    f"貯金 {result['saving_real']:,.0f}円（元本より {colored_diff(result['saving_real_diff'])}）", anchor=False
 )
+st.subheader(
+    f"投資 {result['invest_real']:,.0f}円（元本より {colored_diff(result['invest_real_diff'])}）", anchor=False
+)
+st.caption(f"元本（積立額の累計）は {result['principal']:,.0f}円です。")
 
 
 def format_diff(diff: float, principal: float) -> str:
@@ -219,15 +245,20 @@ def show_real_value_badge(container, diff: float) -> None:
 
 
 # 2行 × 3列の枠：上の行は金額、下の行は実質の価値。列は 元本・貯金・投資
-# （行ごとに st.columns を作り、同じ行の枠の高さと位置をそろえる）
-st.markdown("**金額**")
-c1, c2, c3 = st.columns(3)
+# （行ごとに st.columns を作り、同じ行の枠の高さと位置をそろえる）。細かい数字なので折りたたみに入れる
+details = st.expander("くわしい数字（金額と実質の価値）")
+details.caption(
+    f"実質の価値＝今の物価で見たときの価値（物価上昇{scenario}：年{inflation_rate:.2%}）。"
+    "矢印の数字は元本との差（かっこ内は元本に対する割合）です。"
+)
+details.markdown("**金額**")
+c1, c2, c3 = details.columns(3)
 show_metric(c1, "元本（積立額の累計）", result["principal"])
 show_metric(c2, f"貯金の金額（年{deposit_rate:.2%}）", result["saving"], result["saving_diff"])
 show_metric(c3, f"投資の金額（年{invest_rate:.1%}）", result["invest"], result["invest_diff"])
 
-st.markdown("**実質の価値（今の物価で見たとき）**")
-r1, r2, r3 = st.columns(3)
+details.markdown("**実質の価値（今の物価で見たとき）**")
+r1, r2, r3 = details.columns(3)
 show_metric(r1, "元本の実質の価値（金利0%で置いておいた場合）", result["principal_real"], result["principal_real_diff"])
 show_real_value_badge(r1, result["principal_real_diff"])
 show_metric(r2, "貯金の実質の価値", result["saving_real"], result["saving_real_diff"])
@@ -235,9 +266,10 @@ show_real_value_badge(r2, result["saving_real_diff"])
 show_metric(r3, "投資の実質の価値", result["invest_real"], result["invest_real_diff"])
 show_real_value_badge(r3, result["invest_real_diff"])
 
-fig = sv.plot_simulation(sim, scenario, inflation_rate, years, monthly_amount, deposit_rate, invest_rate)
-st.pyplot(fig)
-plt.close(fig)  # 表示したら閉じる（開いたままだとメモリがたまる）
+st.altair_chart(
+    sv.plot_simulation(sim, scenario, inflation_rate, years, monthly_amount, deposit_rate, invest_rate),
+    width="stretch",
+)
 
 # ---- 折りたたみ ----
 with st.expander("投資の年率の内訳"):
@@ -267,9 +299,9 @@ with st.expander("過去の実際の値動きで積み立てた場合"):
         st.info("毎月の積立額を1円以上にすると表示します。")
     else:
         bt = sv.backtest_dca(monthly["total_jpy"], monthly_amount)
-        fig_bt = sv.plot_backtest(bt, fund, monthly_amount)
-        st.pyplot(fig_bt)
-        plt.close(fig_bt)
+        charts = sv.plot_backtest(bt, fund, monthly_amount)   # 上下2段を縦に並べて出す
+        st.altair_chart(charts.top, width="stretch")
+        st.altair_chart(charts.bottom, width="stretch")
         bs = sv.summarize_backtest(bt)
         lines = [
             f"- 積立の期間：{bs['start']:%Y年%m月}〜{bs['end']:%Y年%m月}（{bs['months']}か月）",

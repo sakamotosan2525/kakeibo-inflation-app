@@ -65,7 +65,10 @@ def render_sidebar() -> None:
             st.session_state[KEY_TARGET_MONTH] = None
 
         if has_unsaved_input():
-            st.warning("まだダウンロードしていない入力があります。閉じる前にダウンロードしてください。")
+            st.warning(
+                "まだダウンロードしていない入力があります。閉じる前に「家計簿の入力」の"
+                "「ファイルで保存・読み込み」から、Excel（またはCSV）でダウンロードしてください。"
+            )
 
 
 render_sidebar()

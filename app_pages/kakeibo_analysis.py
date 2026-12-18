@@ -4,25 +4,24 @@
 - 月ごとの収入・支出・収支の折れ線グラフ（期間はスライダー）
 - 費目別の割合の円グラフと表
 - 前月比・前年同月比の表（タブで切り替え）
-使う部品：st.select_slider、st.line_chart、st.pyplot、st.dataframe、st.tabs、st.info
+使う部品：st.select_slider、st.altair_chart、st.dataframe、st.tabs、st.info
+グラフの色・字の大きさ・数字の書き方は src/chart_style.py（A）の決まりを使う
 使う関数：src/spending.py（B）、src/spending_charts.py（C）
 """
 
 import altair as alt
-import matplotlib.pyplot as plt
 import pandas as pd
 import streamlit as st
 
+from src.chart_style import COLOR_MINUS, COLOR_PLUS, FORMAT_YEN, style_chart, yen_title
 from src.constants import COL_DATE
 from src.spending import calc_category_comparison, category_share, monthly_summary
 from src.spending_charts import plot_category_pie  # メンバーCの円グラフ関数をここでimport
 from src.state import get_target_month
 from src.ui import require_kakeibo
 
-# 色（ホーム・将来の生活費・貯金と投資の試算と同じ）：家計にとって良い変化は緑、悪い変化は赤
+# 色は src/chart_style.py の COLOR_PLUS（緑）・COLOR_MINUS（赤）：家計にとって良い変化は緑、悪い変化は赤
 # 収入の折れ線・黒字は緑、支出の折れ線・赤字は赤。前月比・前年同月比の表（支出）は、増えると赤・減ると緑
-COLOR_PLUS = "#1a9e5a"
-COLOR_MINUS = "#d64545"
 
 st.title("家計簿の分析")
 df = require_kakeibo()
@@ -43,35 +42,36 @@ filtered_monthly = monthly.loc[start_ym:end_ym]
 # 収支は収入・支出より桁が小さく、同じグラフだと見えにくいので、2つのグラフに分ける。
 # st.line_chart は縦軸を0から始めず、線がはみ出すことがあるので、altair で縦軸を0からにする
 plot_df = filtered_monthly.reset_index()   # 列：月・収入・支出・収支 …
-x_month = alt.X("月:N", title="月", sort=None)
+# 月の目盛りは縦向き（90度）だと読みにくいので、斜め（45度）にする
+x_month = alt.X("月:N", title="月", sort=None, axis=alt.Axis(labelAngle=-45))
 
 # 収入・支出の折れ線（収入は緑、支出は赤。ホームの明細と同じ色）
 income_expense = plot_df.melt(id_vars="月", value_vars=["収入", "支出"], var_name="区分", value_name="金額")
 st.altair_chart(
-    alt.Chart(income_expense)
+    style_chart(alt.Chart(income_expense)
     .mark_line(point=True)
     .encode(
         x=x_month,
-        y=alt.Y("金額:Q", title="金額（円）", scale=alt.Scale(zero=True), axis=alt.Axis(format=",.0f")),
+        y=alt.Y("金額:Q", title=yen_title("金額"), scale=alt.Scale(zero=True), axis=alt.Axis(format=FORMAT_YEN)),
         color=alt.Color("区分:N", sort=["収入", "支出"],
                         scale=alt.Scale(domain=["収入", "支出"], range=[COLOR_PLUS, COLOR_MINUS])),
-        tooltip=["月", "区分", alt.Tooltip("金額:Q", format=",.0f")],
-    ),
+        tooltip=["月", "区分", alt.Tooltip("金額:Q", format=FORMAT_YEN)],
+    )),
     width="stretch",
 )
 
 # 収支の棒グラフ（黒字は緑、赤字は赤）
 st.markdown("**収支（収入 − 支出）**")
 st.altair_chart(
-    alt.Chart(plot_df)
+    style_chart(alt.Chart(plot_df)
     .mark_bar()
     .encode(
         x=x_month,
-        y=alt.Y("収支:Q", title="収支（円）", axis=alt.Axis(format=",.0f")),
+        y=alt.Y("収支:Q", title=yen_title("収支"), axis=alt.Axis(format=FORMAT_YEN)),
         color=alt.condition(alt.datum["収支"] >= 0, alt.value(COLOR_PLUS), alt.value(COLOR_MINUS)),
-        tooltip=["月", alt.Tooltip("収支:Q", format=",.0f")],
+        tooltip=["月", alt.Tooltip("収支:Q", format=FORMAT_YEN)],
     )
-    .properties(height=220),
+    .properties(height=260)),  # 縦軸の名前「収支（円）」が切れない高さ
     width="stretch",
 )
 
@@ -82,10 +82,8 @@ period_df = df[df[COL_DATE].dt.strftime("%Y-%m").between(start_ym, end_ym)]
 share = category_share(period_df)
 st.caption(f"{start_ym}〜{end_ym} の支出で計算しています（上の「表示期間」で変えられます）。")
 
-# 円グラフ（メンバーCの関数を st.pyplot で描画）
-fig = plot_category_pie(share)
-st.pyplot(fig, width="content")  # 画面いっぱいに広げず、図の大きさのまま表示する
-plt.close(fig)  # 描いた図を閉じる（閉じないと画面を開き直すたびに図がたまってメモリを使う）
+# ドーナツ型のグラフ（src/spending_charts.py の関数。Altair のグラフを st.altair_chart で出す）
+st.altair_chart(plot_category_pie(share), width="stretch")
 
 st.dataframe(
     share.style.format({

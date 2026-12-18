@@ -10,7 +10,7 @@
 3. 計算：to_monthly_jpy、calc_cagr、cagr_table、invest_rate_options、resolve_invest_rate、
    monthly_rate、simulate_savings、to_real_value、build_simulation、summarize_simulation、
    backtest_dca、below_principal_periods、summarize_backtest
-4. グラフ：plot_simulation、plot_backtest（matplotlib の Figure を返すだけ）
+4. グラフ：plot_simulation、plot_backtest（Altair のグラフを返す。色・字の大きさ・数字の書き方は src/chart_style.py）
 
 ノートブックから移さなかったもの：save_fig（PNGの保存はしない）、plot_price_and_dividend、
 plot_scenarios、average_monthly_surplus（アプリでは使わない）、get_currency（通信が必要なので、
@@ -22,8 +22,8 @@ plot_scenarios、average_monthly_surplus（アプリでは使わない）、get_
 - 計算の関数とグラフの関数を分ける。src/ の関数の中では st. を使わない
   （例外：データを取得する関数に付ける @st.cache_data と、Aの共通部分
    src/settings.py・src/state.py・src/ui.py）
-- グラフの関数は matplotlib の Figure を返すだけにする（PNGの保存はしない）。
-  日本語の表示は matplotlib_fontja（import matplotlib_fontja）を使う
+- グラフの関数は Altair のグラフ（alt.Chart など）を返すだけにする。
+  画面では st.altair_chart(..., width="stretch") で出す。色・字の大きさ・数字の書き方は src/chart_style.py を使う
 - ファイルのパスは src/constants.py の定数（DATA_DIR、CACHE_DIR など）を使う
 - 関数には日本語のdocstring、計算式には日本語のコメントを書く
 - 他人のノートブックのコードはコピーしない（移すのはそのノートブックの担当者）
@@ -33,14 +33,13 @@ import time
 from pathlib import Path
 from typing import NamedTuple
 
-import matplotlib.pyplot as plt
-import matplotlib.ticker as mticker
-import matplotlib_fontja  # noqa: F401  グラフで日本語を表示する（import するだけで効く）
+import altair as alt
 import numpy as np
 import pandas as pd
 import streamlit as st
 import yfinance as yf
 
+from src.chart_style import CATEGORY_COLORS, COLOR_MINUS, COLOR_TEXT, FORMAT_YEN, style_chart, yen_title
 from src.constants import CACHE_DIR, INFLATION_PATTERNS
 from src.cpi import CPI_STATS_DATA_ID, fetch_estat, make_cpi_table, scenario_rates, yearly_rate_table
 from src.settings import ESTAT_APP_ID, get_secret
@@ -117,10 +116,14 @@ INFLATION_FAILED = "failed"     # 取得・計算できなかったので、予�
 CPI_TOTAL = "総合"              # 3パターンの計算に使う費目（消費者物価指数の総合）
 CPI_TOTAL_CODE = "0001"         # e-Stat の総合の分類コード
 
-# ---- グラフの色：貯金＝青系、投資＝オレンジ系、元本＝灰色 ----
-COLOR_SAVING = "#1f77b4"
-COLOR_INVEST = "#ff7f0e"
-COLOR_PRINCIPAL = "gray"
+# ---- グラフの色：貯金＝青、投資＝オレンジ、元本＝灰色（src/chart_style.py の区別するための色から選ぶ） ----
+COLOR_SAVING = CATEGORY_COLORS[0]      # 青
+COLOR_INVEST = CATEGORY_COLORS[1]      # オレンジ
+COLOR_PRINCIPAL = "#7f7f7f"            # 灰色
+# ---- 線の種類（Altair の strokeDash：[線の長さ, すき間]） ----
+DASH_SOLID = [1, 0]     # 実線：金額（名目）
+DASH_REAL = [8, 4]      # 破線：実質の価値
+DASH_PRINCIPAL = [2, 3] # 点線：元本
 
 
 # =====================================================================
@@ -582,20 +585,13 @@ def summarize_backtest(bt: pd.DataFrame) -> dict:
 
 
 # =====================================================================
-# 4. グラフ（Figure を返すだけ。表示は画面で st.pyplot、表示したら plt.close する）
+# 4. グラフ（Altair のグラフを返すだけ。表示は画面で st.altair_chart(..., width="stretch")）
 # =====================================================================
 
-def _format_yen(x: float, _pos=None) -> str:
-    """グラフの目盛りの金額を「◯万円」（1万円未満は「◯円」）で書く。"""
-    man = x / 10_000
-    if x == 0 or abs(man) >= 10:
-        return f"{man:,.0f}万円"
-    if abs(man) >= 1:
-        return f"{man:,.1f}万円"
-    return f"{x:,.0f}円"
-
-
-YEN_FMT = mticker.FuncFormatter(_format_yen)
+def _line_legend(title=None) -> alt.Legend:
+    """折れ線の凡例（グラフの下に2列で並べ、線の色と種類が見えるように線の形の記号にする）。"""
+    return alt.Legend(title=title, orient="bottom", columns=2, symbolType="stroke",
+                      symbolSize=500, symbolStrokeWidth=3, symbolOpacity=1, labelLimit=0)
 
 
 def plot_simulation(
@@ -606,11 +602,12 @@ def plot_simulation(
     monthly_amount: float,
     deposit_rate: float,
     invest_rate: float,
-):
-    """元本・貯金・投資の推移を1枚に重ねた折れ線グラフを作る。
+) -> alt.LayerChart:
+    """元本・貯金・投資の推移を1枚に重ねた折れ線グラフを返す（Altair）。
 
     線の種類：実線＝金額（名目）、破線＝実質の価値（今の物価で見た価値）、点線＝元本。
-    色：貯金＝青、投資＝オレンジ、元本＝灰色。
+    色：貯金＝青、投資＝オレンジ、元本＝灰色。縦軸は円、横軸は経過年数。
+    マウスを乗せると、いちばん近い年の縦線と、その年の5本の金額が出る。
 
     Args:
         sim: build_simulation の戻り値（scenario のパターンが入っているもの）
@@ -618,62 +615,162 @@ def plot_simulation(
         inflation_rate: そのパターンの物価上昇率（凡例に書く）
         years・monthly_amount・deposit_rate・invest_rate: 題名と凡例に書く試算の条件
     Returns:
-        matplotlib の Figure
+        Altair のグラフ（折れ線・マウスを乗せたときの縦線と点を重ねて、style_chart を付けたもの）
     """
-    fig, ax = plt.subplots(figsize=(10, 5.5))
-    x = sim["year"]
-    ax.plot(x, sim["principal"], color=COLOR_PRINCIPAL, linestyle=":", linewidth=2, label="元本（積立額の累計）")
-    ax.plot(x, sim["貯金_名目"], color=COLOR_SAVING, linestyle="-", label=f"貯金（金額）年{deposit_rate:.2%}")
-    ax.plot(x, sim[f"貯金_実質_{scenario}"], color=COLOR_SAVING, linestyle="--",
-            label=f"貯金（実質の価値・物価上昇{scenario} 年{inflation_rate:.1%}）")
-    ax.plot(x, sim["投資_名目"], color=COLOR_INVEST, linestyle="-", label=f"投資（金額）年{invest_rate:.1%}")
-    ax.plot(x, sim[f"投資_実質_{scenario}"], color=COLOR_INVEST, linestyle="--",
-            label=f"投資（実質の価値・物価上昇{scenario} 年{inflation_rate:.1%}）")
-    ax.set_xlabel("経過年数（年）")
-    ax.set_ylabel("金額")
-    ax.set_title(f"毎月{monthly_amount:,.0f}円を{years}年間積み立てた場合（試算）")
-    ax.yaxis.set_major_formatter(YEN_FMT)
-    ax.set_xlim(0, years)
-    ax.set_ylim(bottom=0)
-    ax.grid(alpha=0.3)
-    ax.legend(loc="upper left", fontsize=9)
-    fig.tight_layout()
-    return fig
+    # 線ごとの（列名, 凡例の文, 色, 線の種類）。凡例の順もこの順
+    # （凡例は2列なので、1行目に金額、2行目に実質の価値、3行目に元本が並ぶ）
+    lines = [
+        ("貯金_名目", f"貯金（金額）年{deposit_rate:.2%}", COLOR_SAVING, DASH_SOLID),
+        ("投資_名目", f"投資（金額）年{invest_rate:.1%}", COLOR_INVEST, DASH_SOLID),
+        (f"貯金_実質_{scenario}", f"貯金（実質の価値・物価上昇{scenario} 年{inflation_rate:.1%}）", COLOR_SAVING, DASH_REAL),
+        (f"投資_実質_{scenario}", f"投資（実質の価値・物価上昇{scenario} 年{inflation_rate:.1%}）", COLOR_INVEST, DASH_REAL),
+        ("principal", "元本（積立額の累計）", COLOR_PRINCIPAL, DASH_PRINCIPAL),
+    ]
+    labels = [label for _, label, _, _ in lines]
+    # lines と同じ順の短い名前（マウスを乗せたときに出す）
+    TOOLTIP_NAMES = ["貯金（金額）", "投資（金額）", "貯金（実質の価値）", "投資（実質の価値）", "元本"]
+
+    # 折れ線のデータ（月ごと）：経過年数・線の名前・金額の縦長の表にする
+    long = pd.concat(
+        [pd.DataFrame({"経過年数": sim["year"], "線": label, "金額": sim[column].round()})
+         for column, label, _, _ in lines],
+        ignore_index=True,
+    )
+    # マウスを乗せたときのデータ（1年ごと）：列名は短い名前（v0〜v4）にして、表示の名前は title で付ける
+    # （凡例の文には「.」や「%」が入り、Altair の列名にそのまま使うと読み違えるため）
+    yearly = sim[sim["month"] % 12 == 0]
+    wide = pd.DataFrame({"経過年数": yearly["year"].round().astype(int)})
+    for i, (column, _, _, _) in enumerate(lines):
+        wide[f"v{i}"] = yearly[column].round().to_numpy()
+
+    x = alt.X("経過年数:Q", title="経過年数（年）", scale=alt.Scale(domain=[0, years], nice=False),
+              axis=alt.Axis(format="d", tickMinStep=1))
+    chart_lines = alt.Chart(long).mark_line(strokeWidth=2.5).encode(
+        x=x,
+        y=alt.Y("金額:Q", title=yen_title("金額"), axis=alt.Axis(format=FORMAT_YEN)),
+        # 色と線の種類は同じ「線」の列から付ける（凡例が1つにまとまり、色と線の種類の両方が見える）
+        color=alt.Color("線:N", sort=labels, legend=_line_legend(),
+                        scale=alt.Scale(domain=labels, range=[c for _, _, c, _ in lines])),
+        strokeDash=alt.StrokeDash("線:N", sort=labels, legend=_line_legend(),
+                                  scale=alt.Scale(domain=labels, range=[d for _, _, _, d in lines])),
+    )
+
+    # マウスにいちばん近い年を選び、縦線を出して、その年の金額をまとめて出す
+    nearest = alt.selection_point(nearest=True, on="pointerover", fields=["経過年数"], empty=False)
+    hover_rule = alt.Chart(wide).mark_rule(color=COLOR_TEXT, strokeWidth=1).encode(
+        x=x,
+        opacity=alt.condition(nearest, alt.value(0.5), alt.value(0)),
+        tooltip=[alt.Tooltip("経過年数:Q", title="経過年数（年）")]
+        # マウスを乗せたときは短い名前にする（凡例の長い文だと「…」で切れるため）
+        + [alt.Tooltip(f"v{i}:Q", title=f"{name}（円）", format=FORMAT_YEN) for i, name in enumerate(TOOLTIP_NAMES)],
+    ).add_params(nearest)
+    # 高さは題名と下の凡例も含めた全体（画面で width="stretch" にすると、全体がこの高さに収まる）
+    chart = (chart_lines + hover_rule).properties(
+        height=560, title=f"毎月{monthly_amount:,.0f}円を{years}年間積み立てた場合（試算）"
+    )
+    return style_chart(chart)
 
 
-def plot_backtest(bt: pd.DataFrame, ticker: str, monthly_amount: float):
-    """過去の実際の値動きで毎月積み立てた場合の評価額と元本の推移のグラフを作る。
+class BacktestCharts(NamedTuple):
+    """過去の値動きのグラフ（plot_backtest の戻り値）。画面では top → bottom の順に縦に並べて出す。
 
-    上：評価額と元本の金額。下：損益率（評価額 ÷ 元本 − 1）。元本割れの時期は上下とも赤くぬる。
+    Altair で2つのグラフをつなげる（alt.vconcat）と、画面の幅に合わせて伸び縮みできず横にはみ出すため、
+    上下の段を別のグラフにして、横軸（月）の範囲をそろえている。
+    """
+
+    top: alt.LayerChart      # 上の段：評価額と元本
+    bottom: alt.LayerChart   # 下の段：損益率
+
+
+def plot_backtest(bt: pd.DataFrame, ticker: str, monthly_amount: float) -> BacktestCharts:
+    """過去の実際の値動きで毎月積み立てた場合の評価額と元本の推移のグラフを返す（Altair）。
+
+    上下2段（画面で縦に並べる）。上：評価額と元本の金額。下：損益率（評価額 ÷ 元本 − 1）。
+    元本割れの時期は上下とも赤くぬる（下の損益率のマイナスの部分は濃い赤）。
+    マウスを乗せると、いちばん近い月の縦線と、その月の元本・評価額・損益率が出る。
 
     Args:
         bt: backtest_dca の戻り値
         ticker: 題名に書く銘柄の名前
         monthly_amount: 題名に書く毎月の積立額（円）
     Returns:
-        matplotlib の Figure
+        BacktestCharts(top=上の段, bottom=下の段)。どちらも style_chart を付けたもの
     """
-    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(10, 7), sharex=True,
-                                   gridspec_kw={"height_ratios": [3, 1.5]})
-    ax1.plot(bt.index, bt["value"], color=COLOR_INVEST, label="評価額（円換算・配当込み）")
-    ax1.plot(bt.index, bt["principal"], color=COLOR_PRINCIPAL, linestyle=":", linewidth=2, label="元本（積立額の累計）")
-    for i, (s, e) in enumerate(below_principal_periods(bt)):
-        for ax in (ax1, ax2):
-            # 月末の日付なので、その月の初めから塗る
-            ax.axvspan(s - pd.offsets.MonthBegin(1), e, color="red", alpha=0.2,
-                       label="元本割れの時期" if (i == 0 and ax is ax1) else None)
-    ax1.set_title(f"過去の実際の値動きで{ticker}に毎月{monthly_amount:,.0f}円を積み立てた場合"
-                  f"（{bt.index[0]:%Y年%m月}〜）")
-    ax1.set_ylabel("金額")
-    ax1.yaxis.set_major_formatter(YEN_FMT)
-    ax1.grid(alpha=0.3)
-    ax1.legend(loc="upper left")
-    ratio = bt["value"] / bt["principal"] - 1        # 損益率 = 評価額 ÷ 元本 − 1
-    ax2.plot(bt.index, ratio, color=COLOR_INVEST)
-    ax2.axhline(0, color=COLOR_PRINCIPAL, linestyle=":", linewidth=2)
-    ax2.fill_between(bt.index, ratio, 0, where=ratio < 0, color="red", alpha=0.6, interpolate=True)
-    ax2.set_ylabel("損益率（元本比）")
-    ax2.yaxis.set_major_formatter(mticker.PercentFormatter(1.0, decimals=0))
-    ax2.grid(alpha=0.3)
-    fig.tight_layout()
-    return fig
+    # 上下の段の縦軸の目盛りの幅をそろえる（そろえないと、上下でグラフの左はしがずれて、月が縦に並ばない）
+    Y_LABEL_WIDTH = 100
+    label_value = "評価額（円換算・配当込み）"
+    label_principal = "元本（積立額の累計）"
+    label_below = "元本割れの時期"
+
+    data = pd.DataFrame({
+        "月": bt.index,
+        "元本": bt["principal"].round().to_numpy(),
+        "評価額": bt["value"].round().to_numpy(),
+    })
+    data["損益率"] = data["評価額"] / data["元本"] - 1        # 損益率 = 評価額 ÷ 元本 − 1
+    data["マイナス"] = data["損益率"].clip(upper=0)           # 損益率のマイナスの部分（赤くぬる）
+    long = data.melt(id_vars="月", value_vars=["評価額", "元本"], var_name="線", value_name="金額")
+    long["線"] = long["線"].map({"評価額": label_value, "元本": label_principal})
+    # 元本割れの時期（月末の日付なので、その月の初めからぬる）
+    periods = pd.DataFrame(
+        [(s - pd.offsets.MonthBegin(1), e, label_below) for s, e in below_principal_periods(bt)],
+        columns=["始め", "終わり", "線"],
+    )
+
+    # 上下で横軸（月）の範囲をそろえる
+    x_domain = [(bt.index[0] - pd.offsets.MonthBegin(1)).isoformat(), bt.index[-1].isoformat()]
+    x = alt.X("月:T", title=None, scale=alt.Scale(domain=x_domain), axis=alt.Axis(format="%Y年"))
+    # 色は上の段の線と元本割れの時期で1つの凡例にする
+    color_scale = alt.Scale(domain=[label_value, label_principal, label_below],
+                            range=[COLOR_INVEST, COLOR_PRINCIPAL, COLOR_MINUS])
+    color = alt.Color("線:N", legend=_line_legend(), scale=color_scale)
+
+    def shade():
+        """元本割れの時期を赤くぬる長方形（上下の段で使う）。"""
+        return alt.Chart(periods).mark_rect(opacity=0.2).encode(
+            x=alt.X("始め:T", scale=alt.Scale(domain=x_domain)), x2="終わり:T", color=color
+        )
+
+    tooltip = [
+        alt.Tooltip("月:T", title="月", format="%Y年%m月"),
+        alt.Tooltip("元本:Q", title="元本（円）", format=FORMAT_YEN),
+        alt.Tooltip("評価額:Q", title="評価額（円）", format=FORMAT_YEN),
+        alt.Tooltip("損益率:Q", title="損益率", format="+.1%"),
+    ]
+
+    def hover_rule():
+        """マウスにいちばん近い月の縦線と、その月の元本・評価額・損益率（上下の段で使う）。"""
+        nearest = alt.selection_point(nearest=True, on="pointerover", fields=["月"], empty=False)
+        return alt.Chart(data).mark_rule(color=COLOR_TEXT, strokeWidth=1).encode(
+            x=x, opacity=alt.condition(nearest, alt.value(0.5), alt.value(0)), tooltip=tooltip
+        ).add_params(nearest)
+
+    top_lines = alt.Chart(long).mark_line(strokeWidth=2.5).encode(
+        x=x,
+        y=alt.Y("金額:Q", title=yen_title("金額"),
+                axis=alt.Axis(format=FORMAT_YEN, minExtent=Y_LABEL_WIDTH, maxExtent=Y_LABEL_WIDTH)),
+        color=color,
+        strokeDash=alt.StrokeDash("線:N", legend=None,
+                                  scale=alt.Scale(domain=[label_value, label_principal],
+                                                  range=[DASH_SOLID, DASH_PRINCIPAL])),
+    )
+    # 高さは題名・横軸・下の凡例も含めた全体（画面で width="stretch" にすると、全体がこの高さに収まる）
+    top = (shade() + top_lines + hover_rule()).properties(
+        height=460,
+        title=f"過去の実際の値動きで{ticker}に毎月{monthly_amount:,.0f}円を積み立てた場合（{bt.index[0]:%Y年%m月}〜）",
+    )
+
+    ratio_y = alt.Y("損益率:Q", title="損益率（元本比）",
+                    axis=alt.Axis(format=".0%", minExtent=Y_LABEL_WIDTH, maxExtent=Y_LABEL_WIDTH))
+    ratio_line = alt.Chart(data).mark_line(color=COLOR_INVEST, strokeWidth=2).encode(x=x, y=ratio_y)
+    # 損益率がマイナスの部分を、0の線までの濃い赤でぬる
+    ratio_minus = alt.Chart(data).mark_area(color=COLOR_MINUS, opacity=0.6).encode(
+        x=x, y=alt.Y("マイナス:Q"), y2=alt.datum(0)
+    )
+    zero_line = alt.Chart(pd.DataFrame({"y": [0]})).mark_rule(
+        color=COLOR_PRINCIPAL, strokeDash=DASH_PRINCIPAL, strokeWidth=2
+    ).encode(y="y:Q")
+    # 下の段の元本割れの時期は、上の段の凡例と同じ意味なので凡例を出さない
+    shade_bottom = shade().encode(color=alt.Color("線:N", legend=None, scale=color_scale))
+    bottom = (shade_bottom + ratio_minus + ratio_line + zero_line + hover_rule()).properties(height=220)
+    return BacktestCharts(style_chart(top), style_chart(bottom))

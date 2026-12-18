@@ -5,9 +5,9 @@
 
 import math
 
+import altair as alt
 import pandas as pd
 import pytest
-from matplotlib.figure import Figure
 
 from src.constants import COL_CATEGORY
 from src.household import (
@@ -99,10 +99,30 @@ def test_all_stages_can_be_used():
     assert df[col].notna().all()
 
 
-def test_plot_returns_figure():
-    """グラフの関数は Figure を返す。"""
+def test_plot_returns_chart():
+    """グラフの関数は Altair のグラフを返す。費目ごとに今と試算を並べ、試算は大人・子供・犬・猫の分を積み上げる。"""
     df, col = calculate_household_forecast(
         CURRENT, 1, 2, ["赤ちゃん期（0〜2歳）"], 1, 1, 5, 0.02,
         adult_multipliers=DEFAULT_ADULT_MULTIPLIERS,
     )
-    assert isinstance(plot_household_comparison(df, col), Figure)
+    chart = plot_household_comparison(df, col)
+    assert isinstance(chart, alt.Chart)
+    spec = chart.to_dict()
+    assert spec["mark"]["type"] == "bar"
+    assert spec["encoding"]["xOffset"]["field"] == "時点"
+    assert spec["encoding"]["color"]["scale"]["domain"] == [
+        "今", f"{col}（大人の分）", f"{col}（子供の分）", f"{col}（犬・猫の分）",
+    ]
+    # 試算の棒の内訳を足すと、試算の合計になる（円未満の四捨五入のずれは費目ごとに1円まで）
+    rows = pd.DataFrame(next(iter(spec["datasets"].values())))
+    future = rows[rows["時点"] == col].groupby(COL_CATEGORY)["金額"].sum()
+    expected = df.set_index(COL_CATEGORY)[col]
+    for category, total in future.items():
+        assert abs(total - expected[category]) <= 2
+
+
+def test_plot_handles_zero_and_no_change():
+    """0円の費目や、家族構成が変わらないときもグラフを作れる。"""
+    df, col = calculate_household_forecast(CURRENT, 1, 1, [], 0, 0, 1, 0.0,
+                                            adult_multipliers=DEFAULT_ADULT_MULTIPLIERS)
+    assert isinstance(plot_household_comparison(df, col), alt.Chart)
