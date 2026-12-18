@@ -49,11 +49,15 @@ def _color_spending_change(x) -> str:
 
 
 st.title("将来の生活費")
+# st.warning("世帯人数や物価上昇率、試算する費目を選択すると、将来の月間生活費を確認できます。")
+st.caption("物価上昇率や試算する費目を設定すると、将来の月間生活費を確認できます。")
+# st.info("世帯人数や物価上昇率、試算する費目を選択すると、将来の月間生活費を確認できます")
 df = require_kakeibo()
 
-st.subheader("試算の条件")
+st.subheader("共通の試算条件")
 # 物価上昇率の3パターンは「貯金・投資の試算」と同じ値を使う
 # （e-Stat の消費者物価指数から計算。取れなければ src/constants.py の予備の値）
+st.caption("通常の試算と家族構成に合わせた試算の両方に反映されます。")
 inflation = load_inflation_patterns()
 scenario_rates = inflation["patterns"]
 selected_scenario = st.segmented_control(
@@ -96,22 +100,43 @@ costs = calculate_living_costs(
     monthly_costs.loc[selected_categories].to_dict(),
     scenario_rates[selected_scenario],
 )
+
+st.divider()
+st.subheader("通常の将来生活費")
 # 今の分は「0年後」ではなく「今」と表示する（表・合計・グラフの見出し）
 costs = costs.rename(index={"0年後": "今"})
 
-st.subheader("費目別の月間生活費")
-st.dataframe(
-    costs.style.format("{:,.0f}円"),
-    width="stretch",
-)
-
-st.subheader("合計の比較")
+st.markdown("**合計の比較**")
 metric_columns = st.columns(len(costs))
-for column, (period, row) in zip(metric_columns, costs.iterrows()):
-    column.metric(period, f"{row.sum():,.0f}円")
 
-st.subheader("今・将来の月間生活費")
+for i, (column, (period, row)) in enumerate(
+    zip(metric_columns, costs.iterrows())
+):
+    total = row.sum()
+
+    if i == 0:
+        column.metric(period, f"{total:,.0f}円")
+    else:
+        previous_total = costs.iloc[i - 1].sum()
+        column.metric(
+            period,
+            f"{total:,.0f}円",
+            delta=f"{total - previous_total:+,.0f}円",
+            delta_color="inverse"
+        )
+# metric_columns = st.columns(len(costs))
+# for column, (period, row) in zip(metric_columns, costs.iterrows()):
+#     column.metric(period, f"{row.sum():,.0f}円")
+
+st.markdown("**現在・5年後・10年後の月間生活費**")
 st.pyplot(plot_living_costs(costs), width="content")
+
+with st.expander("費目別の月間生活費を見る"):
+    st.dataframe(
+        costs.style.format("{:,.0f}円"),
+        width="stretch",
+    )
+
 
 # --- 家族構成が変わったときの生活費の試算（メンバーD、src/household.py） ---
 st.divider()
@@ -243,6 +268,10 @@ m_col2.metric(
     delta_color="inverse",
 )
 m_col3.metric("年間支出の差額目安", f"{diff_total * 12:+,.0f}円/年")
+st.caption(
+    f"年間支出の増減目安は、月間生活費の差額 "
+    f"{diff_total:+,.0f}円を12か月分に換算した金額です。"
+)
 
 # 比較表（列の見出しは読みやすい名前にして出す。計算の列名は src/household.py のまま）
 display_df = forecast_df.rename(columns={
@@ -251,23 +280,24 @@ display_df = forecast_df.rename(columns={
     "子供増分": "子供の分",
     "ペット増分": "犬・猫の分",
 })
-st.dataframe(
-    display_df.style.format({
-        "今（1か月平均）": "{:,.0f}円",
-        "大人の人数の変化後": "{:,.0f}円",
-        "子供の分": "{:+,.0f}円",
-        "犬・猫の分": "{:+,.0f}円",
-        future_col: "{:,.0f}円",
-        "増減額": "{:+,.0f}円",
-        "増減率": lambda x: "-" if pd.isna(x) else f"{x:+.1f}%",
-    }).map(_color_spending_change, subset=["子供の分", "犬・猫の分", "増減額", "増減率"]),
-    width="stretch",
-    hide_index=True,
-)
 
 # 比較棒グラフ（大人の分＋子供の分＋犬・猫の分の3段積み上げ）
 st.pyplot(plot_household_comparison(forecast_df, future_col), width="stretch")
 
+with st.expander("費目別の詳細を見る"):
+    st.dataframe(
+        display_df.style.format({
+            "今（1か月平均）": "{:,.0f}円",
+            "大人の人数の変化後": "{:,.0f}円",
+            "子供の分": "{:+,.0f}円",
+            "犬・猫の分": "{:+,.0f}円",
+            future_col: "{:,.0f}円",
+            "増減額": "{:+,.0f}円",
+            "増減率": lambda x: "-" if pd.isna(x) else f"{x:+.1f}%",
+        }).map(_color_spending_change, subset=["子供の分", "犬・猫の分", "増減額", "増減率"]),
+        width="stretch",
+        hide_index=True,
+    )
 st.caption(
     f"※ 出典：{HOUSEHOLD_SOURCE_TEXT}\n\n"
     "※ e-Stat から取得しているのは、大人の人数による倍率と物価上昇率だけです。子供と犬・猫の分は、各機関の公表データをもとに設定しています。\n"
