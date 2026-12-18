@@ -26,7 +26,17 @@ from collections.abc import Iterable, Mapping
 import altair as alt
 import pandas as pd
 
-from src.chart_style import COLOR_MAIN, COLOR_TEXT, FONT_LABEL, FORMAT_YEN, style_chart, yen_title
+from src.chart_style import (
+    COLOR_MAIN,
+    COLOR_MINUS,
+    COLOR_PLUS,
+    COLOR_TEXT,
+    FONT_LABEL,
+    FONT_LEGEND,
+    FORMAT_YEN,
+    style_chart,
+    yen_title,
+)
 from src.constants import (
     COL_AMOUNT,
     COL_CATEGORY,
@@ -104,13 +114,17 @@ def calculate_living_costs(
 def plot_living_costs(costs: pd.DataFrame) -> alt.LayerChart:
     """今・5年後・10年後の月の生活費の合計を比べる棒グラフを返す（Altair）。
 
-    棒は1色（COLOR_MAIN）。棒の上に「◯◯円」を出す。マウスを乗せると時点と金額が出る。
+    - 棒は1色（COLOR_MAIN）。棒の上に「◯◯円」を太字で出す
+    - 5年後・10年後の棒には、今との差「今より +◯◯円」「（+◯%）」も2行で出す（せまい画面でも隣と重ならないように）
+      （生活費が増えるのは家計にとって悪い変化なので赤、減るときは緑）
+    - 今の生活費の高さに点線を引き、今よりどれだけ高いかを見やすくする
+    - マウスを乗せると時点と金額が出る
 
     Args:
-        costs: calculate_living_costs の結果（行が時点、列が費目）
+        costs: calculate_living_costs の結果（行が時点、列が費目。最初の行が今）
 
     Returns:
-        Altair のグラフ（棒と数字を重ねて、style_chart を付けたもの）
+        Altair のグラフ（棒・点線・数字を重ねて、style_chart を付けたもの）
     """
     # 時点ごとの合計 = 費目の生活費の合計
     # 円未満は四捨五入しておく（棒の上の数字とマウスを乗せたときの数字を同じにするため）
@@ -118,10 +132,24 @@ def plot_living_costs(costs: pd.DataFrame) -> alt.LayerChart:
     data = pd.DataFrame({"時点": totals.index.astype(str), "金額": totals.to_numpy()})
     data["表示"] = [f"{value:,.0f}円" for value in data["金額"]]
 
-    # 縦軸は0から。棒の上の数字が上にはみ出さないように、いちばん高い棒の1.15倍まで取る
-    y_max = max(float(data["金額"].max()) * 1.15, 1.0)
+    # 今（最初の行）との差 = その時点の生活費 − 今の生活費。割合 = 差 ÷ 今の生活費
+    now = float(data["金額"].iloc[0])
+    diff = data["金額"] - now
+    data["差の表示"] = ["" if index == 0 else f"今より {value:+,.0f}円" for index, value in enumerate(diff)]
+    data["差の割合"] = [
+        "" if index == 0 or now <= 0 else f"（{value / now:+.1%}）" for index, value in enumerate(diff)
+    ]
+    data["差の色"] = [COLOR_MINUS if value > 0 else COLOR_PLUS if value < 0 else COLOR_TEXT for value in diff]
+
+    # 縦軸は0から。棒の上の3行の数字が上にはみ出さないように、いちばん高い棒の1.3倍まで取る
+    y_max = max(float(data["金額"].max()) * 1.3, 1.0)
+    order = list(data["時点"])
     base = alt.Chart(data).encode(
-        x=alt.X("時点:N", title="時点", sort=list(data["時点"]), axis=alt.Axis(labelAngle=0)),
+        x=alt.X(
+            "時点:N", title=None, sort=order,
+            scale=alt.Scale(paddingInner=0.45, paddingOuter=0.25),   # 棒を太くする
+            axis=alt.Axis(labelAngle=0, labelFontSize=FONT_LABEL, labelFontWeight="bold"),
+        ),
         y=alt.Y(
             "金額:Q",
             title=yen_title("月間生活費"),
@@ -130,7 +158,23 @@ def plot_living_costs(costs: pd.DataFrame) -> alt.LayerChart:
         ),
         tooltip=[alt.Tooltip("時点:N"), alt.Tooltip("金額:Q", title="月間生活費（円）", format=FORMAT_YEN)],
     )
-    bars = base.mark_bar(color=COLOR_MAIN, size=60)
-    labels = base.mark_text(dy=-12, fontSize=FONT_LABEL, fontWeight="bold", color=COLOR_TEXT).encode(text="表示:N")
+    bars = base.mark_bar(color=COLOR_MAIN, cornerRadiusTopLeft=4, cornerRadiusTopRight=4)
+    # 棒の上の数字：上から、金額（太字）・今との差・今との差の割合。どれも下はしを棒の上から測った位置に合わせる
+    amount_labels = base.mark_text(
+        baseline="bottom", dy=-50, fontSize=FONT_LABEL + 2, fontWeight="bold", color=COLOR_TEXT
+    ).encode(text="表示:N")
+    diff_color = alt.Color("差の色:N", scale=None)   # 列に書いた色をそのまま使う
+    diff_labels = base.mark_text(baseline="bottom", dy=-26, fontSize=FONT_LEGEND).encode(
+        text="差の表示:N", color=diff_color
+    )
+    rate_labels = base.mark_text(baseline="bottom", dy=-6, fontSize=FONT_LEGEND).encode(
+        text="差の割合:N", color=diff_color
+    )
+    # 今の生活費の高さの点線
+    now_line = (
+        alt.Chart(pd.DataFrame({"今の生活費": [now]}))
+        .mark_rule(color=COLOR_TEXT, strokeDash=[6, 4], strokeWidth=1.5, opacity=0.6)
+        .encode(y="今の生活費:Q")
+    )
     # 重ねたあとの一番外に style_chart を付ける
-    return style_chart((bars + labels).properties(height=360))
+    return style_chart((bars + now_line + amount_labels + diff_labels + rate_labels).properties(height=400))

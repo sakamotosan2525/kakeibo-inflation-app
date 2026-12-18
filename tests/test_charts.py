@@ -7,7 +7,7 @@
 import altair as alt
 import pandas as pd
 
-from src.chart_style import COLOR_TEXT, style_chart
+from src.chart_style import COLOR_MINUS, COLOR_TEXT, style_chart
 from src.living_cost import calculate_living_costs, plot_living_costs
 from src.spending import category_share
 from src.spending_charts import plot_category_pie
@@ -22,7 +22,7 @@ def make_kakeibo(rows):
 
 
 def test_category_pie_returns_chart():
-    """支出があれば、ドーナツ型の alt.Chart を返し、凡例は「費目 割合」の形で金額の大きい順に並ぶ。"""
+    """支出があれば、ドーナツと真ん中の合計を重ねたグラフを返し、凡例は「費目 割合」の形で金額の大きい順に並ぶ。"""
     df = make_kakeibo([
         ("2025-01-05", "支出", "食料", 30000),
         ("2025-01-10", "支出", "交通・通信", 10000),
@@ -30,11 +30,14 @@ def test_category_pie_returns_chart():
         ("2025-01-25", "収入", "給与", 200000),
     ])
     chart = plot_category_pie(category_share(df))
-    assert isinstance(chart, alt.Chart)
-    spec = chart.to_dict()
-    assert spec["mark"]["type"] == "arc"
-    assert spec["mark"]["innerRadius"] > 0                 # ドーナツ型
-    assert spec["encoding"]["color"]["sort"] == ["住居 60.0%", "食料 30.0%", "交通・通信 10.0%"]
+    assert isinstance(chart, alt.LayerChart)
+    donut, *texts = chart.to_dict()["layer"]
+    assert donut["mark"]["type"] == "arc"
+    assert "innerRadius" in donut["mark"]                  # ドーナツ型（穴がある）
+    assert donut["encoding"]["color"]["sort"] == ["住居 60.0%", "食料 30.0%", "交通・通信 10.0%"]
+    # 真ん中に支出の合計を出す
+    rows = [row for rows in chart.to_dict()["datasets"].values() for row in rows]
+    assert any(row.get("下") == "100,000円" for row in rows)
 
 
 def test_category_pie_no_expense():
@@ -49,17 +52,23 @@ def test_category_pie_no_expense():
 
 
 def test_living_costs_returns_chart():
-    """将来の生活費は、1色の棒と「◯◯円」の数字を重ねた Altair のグラフを返す。"""
+    """将来の生活費は、1色の棒・今の点線・「◯◯円」と今との差を重ねた Altair のグラフを返す。"""
     costs = calculate_living_costs({"食料": 30000, "住居": 50000}, 0.02).rename(index={"0年後": "今"})
     chart = plot_living_costs(costs)
     assert isinstance(chart, alt.LayerChart)
-    bars, labels = chart.to_dict()["layer"]
+    bars, line, amounts, diffs, rates = chart.to_dict()["layer"]
     assert bars["mark"]["type"] == "bar"
     assert "color" not in bars["encoding"]                 # 時点ごとの色分けはしない（1色）
-    assert labels["mark"]["type"] == "text"
-    rows = next(iter(chart.to_dict()["datasets"].values()))
+    assert line["mark"]["type"] == "rule"
+    assert {amounts["mark"]["type"], diffs["mark"]["type"], rates["mark"]["type"]} == {"text"}
+    rows = next(rows for rows in chart.to_dict()["datasets"].values() if "時点" in rows[0])
     assert [row["時点"] for row in rows] == ["今", "5年後", "10年後"]
     assert rows[0]["表示"] == "80,000円"
+    assert rows[0]["差の表示"] == ""                         # 今には差を出さない
+    # 5年後 = 80,000 × 1.02^5 ≒ 88,326円 → 今より +8,326円（+10.4%）。増えるのは悪い変化なので赤
+    assert rows[1]["差の表示"] == "今より +8,326円"
+    assert rows[1]["差の割合"] == "（+10.4%）"
+    assert rows[1]["差の色"] == COLOR_MINUS
 
 
 def test_living_costs_zero():
