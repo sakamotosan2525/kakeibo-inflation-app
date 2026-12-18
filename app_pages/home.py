@@ -1,9 +1,11 @@
 """ホーム（今月のまとめ）（担当：メンバーA）。
 
+- 画面の上に使い方（1〜2行）
+- 一番伝えたい数字：その月の収支を、タイトルのすぐ下に大きな字で「◯月は ◯◯円の黒字」（赤字なら赤い字）と出す
 - 選んだ月の収入・支出・収支を、前月との差（金額と割合）付きで並べる
-- 黒字か赤字かのバッジ、収入のうち使った割合のバー、支出の多い費目
+- 収入のうち使った割合のバー、支出の多い費目
 - 対象の月の明細（折りたたみ。収入は緑、支出は赤の文字）と、各画面へのリンク
-使う部品：st.metric、st.columns、st.badge、st.progress、st.page_link
+使う部品：st.header、st.metric、st.columns、st.progress、st.page_link
 集計は B の src/spending.py（monthly_summary、category_share）を使う。
 
 （後の作業で、自分の物価上昇率・10年後の生活費・貯金・投資の試算結果も並べる）
@@ -22,6 +24,11 @@ TOP_CATEGORIES = 5
 BALANCE = "収支"
 
 st.title("ホーム（今月のまとめ）")
+# 画面の使い方（家計簿がなくて require_kakeibo で止まるときも出す）
+st.markdown(
+    "サイドバーで使うデータと対象の月を選ぶと、その月の収入・支出・収支が出ます。"
+    "くわしくは、左のメニューや下のリンクから各画面へ進めます。"
+)
 df = require_kakeibo()
 
 target_month = get_target_month()
@@ -33,6 +40,16 @@ prev = summary.iloc[pos - 1] if pos > 0 else None
 prev_month = months[pos - 1] if pos > 0 else None
 
 year, month = target_month.split("-")
+
+# ---- 一番伝えたい数字：その月の収支（黒字は緑、赤字は赤の大きな字） ----
+balance = now[BALANCE]
+if balance > 0:
+    headline = f"{int(month)}月は :green[{balance:,.0f}円の黒字]"
+elif balance < 0:
+    headline = f"{int(month)}月は :red[{-balance:,.0f}円の赤字]"
+else:
+    headline = f"{int(month)}月は 収入と支出が同じ（収支 0円）"
+st.header(headline, anchor=False)
 st.caption(f"{int(year)}年{int(month)}月のまとめ（データ：{get_data_choice()}）")
 
 
@@ -88,16 +105,9 @@ else:
         "家計にとって良い変化を緑、悪い変化を赤で示します。"
     )
 
-# ---- 黒字か赤字か・収入のうち使った割合 ----
+# ---- 収入のうち使った割合（黒字か赤字かは、上の大きな字で出している） ----
 income = now[KIND_INCOME]
 expense = now[KIND_EXPENSE]
-balance = now[BALANCE]
-if balance > 0:
-    st.badge(f"黒字：{balance:,.0f}円 残りました", icon=":material/thumb_up:", color="green")
-elif balance < 0:
-    st.badge(f"赤字：{-balance:,.0f}円 使いすぎました", icon=":material/warning:", color="red")
-else:
-    st.badge("収入と支出が同じです", color="gray")
 
 if income > 0:
     # 使った割合 = 支出 ÷ 収入（100%をこえたら赤字。バーは100%で止める）

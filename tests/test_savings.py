@@ -329,6 +329,13 @@ def test_page_normal(tmp_path, monkeypatch, clear_cache):
     assert at.title[0].value == "貯金・投資の試算"
     assert len(at.metric) == 6
     assert at.metric[0].value == "2,400,000円"   # 初期値：1万円 × 12か月 × 20年
+    # 一番伝えたい数字：結果の見出しのすぐ下に、実質の価値で貯金と投資を比べた大きな字（元本より減ると赤、増えると緑）
+    headings = [h.value for h in at.subheader]
+    result = headings.index("20年後の結果（試算）")
+    assert headings[result + 1].startswith("貯金 ") and ":red[−" in headings[result + 1]
+    assert headings[result + 2].startswith("投資 ") and ":green[+" in headings[result + 2]
+    # 6つの枠は「くわしい数字」の折りたたみに入れる
+    assert any(e.label.startswith("くわしい数字") for e in at.expander)
     # 並びは 上の行：元本・貯金・投資の金額、下の行：元本・貯金・投資の実質の価値
     # 元本以外の5つには元本との差（delta）が出る。元本と貯金の実質の価値は元本を下回る（金利0.5% < 物価上昇2%）
     assert at.metric[0].delta in (None, "")

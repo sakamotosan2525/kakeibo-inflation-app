@@ -726,3 +726,36 @@ def test_excel_download_clears_both_flags():
     assert not at.exception
     assert at.session_state[KEY_UNSAVED] is False and at.session_state[KEY_FIXED_UNSAVED] is False
     assert not any("まだダウンロードしていない入力" in w.value for w in at.sidebar.warning)
+
+
+# ---------------------------------------------------------------------
+# ホーム：一番伝えたい数字（その月の収支）を大きな字で出す
+# ---------------------------------------------------------------------
+
+def open_home(rows):
+    """自分のデータに rows の家計簿を入れて、ホームを開く。"""
+    def setup(at):
+        at.session_state[KEY_USER_KAKEIBO] = kakeibo(rows)
+
+    at = open_input_page(DATA_USER, setup)
+    at.switch_page("app_pages/home.py").run()
+    assert not at.exception
+    return at
+
+
+def test_home_headline_surplus_and_deficit():
+    """ホームのタイトルのすぐ下に、黒字は緑・赤字は赤の大きな字で「◯月は ◯◯円の黒字／赤字」と出し、使い方も出す。"""
+    at = open_home([("2026-10-01", "収入", "アルバイト", 80000, ""), ("2026-10-05", "支出", "食料", 30000, "")])
+    assert at.header[0].value == "10月は :green[50,000円の黒字]"
+    assert any("サイドバーで使うデータと対象の月を選ぶ" in m.value for m in at.markdown)
+    assert len(at.metric) == 3   # 収入・支出・収支のカードは残す
+
+    at = open_home([("2026-10-01", "収入", "アルバイト", 20000, ""), ("2026-10-05", "支出", "食料", 30000, "")])
+    assert at.header[0].value == "10月は :red[10,000円の赤字]"
+
+
+def test_input_page_shows_usage():
+    """家計簿の入力の画面の上に、ボタンの名前に合わせた使い方が出る。"""
+    at = open_input_page(DATA_USER)
+    usage = " ".join(m.value for m in at.markdown)
+    assert "「この月の分を保存」" in usage and "「ファイルで保存・読み込み」" in usage
