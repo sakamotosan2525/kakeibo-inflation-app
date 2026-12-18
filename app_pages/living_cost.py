@@ -117,12 +117,14 @@ for i, (column, (period, row)) in enumerate(
     if i == 0:
         column.metric(period, f"{total:,.0f}円")
     else:
-        previous_total = costs.iloc[i - 1].sum()
+        # 差は5年後・10年後とも「今との差」にそろえる（下のグラフの「今より +◯円」と同じ相手と比べる）
+        current_total = costs.iloc[0].sum()
         column.metric(
             period,
             f"{total:,.0f}円",
-            delta=f"{total - previous_total:+,.0f}円",
-            delta_color="inverse"
+            delta=f"{total - current_total:+,.0f}円",
+            delta_color="inverse",
+            delta_description="今との差（増えると赤）",
         )
 # metric_columns = st.columns(len(costs))
 # for column, (period, row) in zip(metric_columns, costs.iterrows()):
@@ -269,6 +271,7 @@ m_col2.metric(
     f"{future_total:,.0f}円",
     delta=f"{diff_total:+,.0f}円",
     delta_color="inverse",
+    delta_description="今との差（増えると赤）",
 )
 m_col3.metric("年間支出の差額目安", f"{diff_total * 12:+,.0f}円/年")
 st.caption(
