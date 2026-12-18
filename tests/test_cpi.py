@@ -96,3 +96,61 @@ def test_personal_inflation_rate_empty():
 
     assert pd.isna(rate)
     assert detail.empty
+
+# ---- グラフの関数（担当Aが追加：グラフを src/chart_style.py の規格にそろえたため） ----
+
+def test_plot_yoy_rates_returns_chart():
+    """前年同月比の折れ線は Altair のグラフを返し、費目ごとに色を分ける。"""
+    import altair as alt
+
+    from src.cpi import plot_yoy_rates
+
+    table = pd.DataFrame(
+        {"総合": [1.0, 2.5, float("nan")], "食料": [3.0, -0.5, 4.2]},
+        index=pd.to_datetime(["2026-08", "2026-09", "2026-10"]),
+    )
+    chart = plot_yoy_rates(table)
+    assert isinstance(chart, alt.LayerChart)
+    spec = chart.to_dict()
+    line = [layer for layer in spec["layer"] if layer["mark"]["type"] == "line"][0]
+    assert line["encoding"]["color"]["scale"]["domain"] == ["総合", "食料"]
+
+
+def test_plot_yoy_rates_empty():
+    """データがなくても落ちない。"""
+    import altair as alt
+
+    from src.cpi import plot_yoy_rates
+
+    empty = pd.DataFrame(index=pd.DatetimeIndex([], name="年月"), columns=["総合"], dtype=float)
+    assert isinstance(plot_yoy_rates(empty), alt.LayerChart)
+    plot_yoy_rates(empty).to_dict()
+
+
+def test_plot_inflation_impact_colors_and_order():
+    """影響の横棒は大きい順に並び、プラスは赤、0以下は緑にする。"""
+    import altair as alt
+
+    from src.chart_style import COLOR_MINUS, COLOR_PLUS
+    from src.cpi import plot_inflation_impact
+
+    impact = pd.Series({"住居": 0.10, "食料": 0.45, "交通・通信": -0.05})
+    chart = plot_inflation_impact(impact)
+    assert isinstance(chart, alt.LayerChart)
+    spec = chart.to_dict()
+    bar = [layer for layer in spec["layer"] if layer["mark"]["type"] == "bar"][0]
+    assert bar["encoding"]["y"]["sort"] == ["食料", "住居", "交通・通信"]
+    color = bar["encoding"]["color"]
+    assert color["condition"]["value"] == COLOR_MINUS
+    assert color["value"] == COLOR_PLUS
+
+
+def test_plot_inflation_impact_empty():
+    """データがなくても落ちない。"""
+    import altair as alt
+
+    from src.cpi import plot_inflation_impact
+
+    chart = plot_inflation_impact(pd.Series(dtype=float))
+    assert isinstance(chart, alt.LayerChart)
+    chart.to_dict()
