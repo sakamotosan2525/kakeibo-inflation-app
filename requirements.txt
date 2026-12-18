@@ -15,5 +15,7 @@ streamlit
 altair
 # e-Stat API の呼び出し
 requests
+# 家計簿と固定費をExcel（.xlsx）で保存・読み込みする（pandas の read_excel・to_excel で使う）
+openpyxl
 # 動作確認（テスト）
 pytest
